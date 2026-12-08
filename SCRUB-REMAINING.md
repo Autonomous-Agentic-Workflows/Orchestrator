@@ -32,7 +32,7 @@ data or credentials as far as reviewed, but they are recovery-operation
 artifacts; move them to the private recovery-ops repo before publishing if
 in doubt.
 
-## 3. `culina_manager.py` (decision pending)
+## 3. `culina_manager.py` and the `overseer` A2A node (decision pending)
 
 `culina_manager.py` was in the carve list conditionally ("if it only serves
 overseer"). It supervises the separate `culina-ai` service, not the recovery
@@ -42,6 +42,15 @@ resolution). Culina is a personal product name; remove
 `culina_manager.py` + `/culina/*` routes + `culina_*` MCP tools + the
 `culina` A2A agent before publishing if that product should not be
 referenced in the public engine.
+
+Similarly, the `overseer` A2A routing node in
+`a2a_router.py::register_service_agents` ("Recovery Overseer (Spark Studio)",
+keywords include "recovery-jobs") survived because the carve instruction
+listed only the dr-agent family for a2a removal and the routing registry
+needs a parent for analytics fleet agents. It is a keyword-routing
+registration only (no import of the deleted `overseer_manager.py`); rename
+or drop it before publishing if the recovery-overseer reference should not
+appear in the public router.
 
 ## 4. `paths.py` recovery-repository helpers (transitional)
 
