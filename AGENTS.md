@@ -19,14 +19,13 @@ and `google-genai` (all declared in `pyproject.toml`; dev extras add `pytest`).
 
 ## Project structure
 
-- **Source**: `src/vertex_orchestrator/` — 16 Python modules:
+- **Source**: `src/vertex_orchestrator/` — 14 Python modules:
   - Core engine: `orchestrator.py`, `config.py`, `paths.py`
   - Runners: `crewai_runner.py`, `autogen_runner.py`, `aider_runner.py`, `ollama_runner.py`, `cline_runner.py`
-  - Services: `server.py` (stdlib HTTP, ~55 routes), `mcp_server.py`, `a2a_router.py`, `event_log.py`
-  - Managers: `agents_cli_manager.py`, `culina_manager.py`, `overseer_manager.py`
-  - Recovery: `recovery.py` (see RECOVERY-SPLIT-PLAN.md)
+  - Services: `server.py` (stdlib HTTP, ~40 routes), `mcp_server.py`, `a2a_router.py`, `event_log.py`
+  - Managers: `agents_cli_manager.py`, `culina_manager.py`
   - UI: `static/index.html`
-- **Tests**: `tests/` — 18 test files (191 passing, 1 module skipped);
+- **Tests**: `tests/` — 17 test files (189 passing, 1 module skipped);
   `tests/test_sse_stream.py` is skipped because the `agent_bus` module is a
   phantom — see PHANTOM-MODULES.md
 - **Config**: `pyproject.toml` sets `pythonpath = ["src"]` and `testpaths = ["tests"]`
@@ -94,22 +93,9 @@ payload instead of crashing. See PHANTOM-MODULES.md.
 - If `ORCHESTRATOR_API_KEY` is not set, endpoints run open (local dev only)
 - Server startup prints auth status: `"ENABLED (ORCHESTRATOR_API_KEY set)"` or `"OPEN (no key set — local dev only)"`
 
-## Recovery module
-
-- `src/vertex_orchestrator/recovery.py` — `RecoveryIntegration` class
-- Sanitizes all sensitive data (seeds, WIF keys, passphrases) before anything reaches the AI
-- Recovery endpoints: `/recovery/targets`, `/recovery/status`, `/recovery/analyze-seeds`, `/recovery/passphrases`, `/recovery/analyze-log`
-- The recovery repo path should come from `paths.recovery_repo()`; some
-  routes in `server.py` still hand-build the path from `USERPROFILE` +
-  hardcoded `OneDrive/ConsolidatedDevelopment` segments — that is exactly
-  the duplication `paths.py` exists to remove and is slated for the split
-  in RECOVERY-SPLIT-PLAN.md
-- MCP tools mirroring these live in `mcp_server.py` (`recovery_status`,
-  `recovery_targets`, `recovery_analyze_seeds`, `recovery_passphrases`, `recovery_analyze_log`)
-
 ## Testing quirks
 
-- 18 test files; tests use `backend=lambda` doubles — real runner execution
+- 17 test files; tests use `backend=lambda` doubles — real runner execution
   requires installed libraries (crewai, pyautogen, aider-chat, google-genai)
   and credentials, which CI does not have
 - `tests/test_sse_stream.py` self-skips when `agent_bus` is absent
@@ -120,13 +106,12 @@ payload instead of crashing. See PHANTOM-MODULES.md.
 
 ## Server route map (selected)
 
-- Health/config: `/health`, `/providers`, `/fallback/status`, `/overseer/status`, `/culina/status`
+- Health/config: `/health`, `/providers`, `/fallback/status`, `/culina/status`
 - Execution: `/execute`, `/batch`, `/cline/execute`, `/ai/generate`
 - A2A: `/a2a/route`, `/a2a/send`, `/a2a/broadcast`, `/a2a/agents`, `/a2a/messages`, `/a2a/tree`, …
 - Waterfall/DCC: `/waterfall/*`, `/dcc/*` (phantom-backed — see PHANTOM-MODULES.md)
 - Loops: `/loops/*` (phantom `autonomous_loops`)
 - Agents CLI: `/agents-cli/*` (wraps google-agents-cli)
-- Overseer: `/overseer/start|stop|mcp|proxy/*` (spawns the Node service under `recovery_overseer/`)
 - Webhooks: `/webhooks`, `/webhooks/register`, `/webhooks/unregister`
 - Telemetry: `/telemetry/stream` (SSE)
 

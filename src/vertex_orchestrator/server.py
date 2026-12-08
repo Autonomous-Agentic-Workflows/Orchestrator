@@ -17,7 +17,6 @@ Endpoints:
   GET  /webhooks        — list registered webhook callbacks
   POST /webhooks/register   — register a callback URL for event notifications
   POST /webhooks/unregister — remove a registered callback URL
-  GET  /recovery/*      — recovery integration endpoints
   GET  /a2a/agents      — list all registered A2A agents
   GET  /a2a/messages    — recent A2A message log
   POST /a2a/route       — route a message by keyword(s)
@@ -70,7 +69,7 @@ if _src_dir not in sys.path:
 from vertex_orchestrator.config import OllamaConfig, VertexAIConfig
 from vertex_orchestrator.orchestrator import Orchestrator, TaskType
 from vertex_orchestrator.event_log import (
-    log_request, log_recovery, log_overseer, log_security,
+    log_request, log_security,
 )
 
 logger = logging.getLogger("vertex_orchestrator.server")
@@ -401,21 +400,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     {"name": "aider", "task_type": "EDIT", "models": ["vertex_ai/gemini-2.5-pro"]},
                 ]
             })
-        elif path == "/overseer/status":
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            self._send_json(200, {
-                "running": overseer.is_running(),
-                "port": overseer.port,
-                "health": overseer.check_health() if overseer.is_running() else None,
-            })
-        elif path == "/overseer/mcp/info":
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            if not overseer.is_running():
-                self._send_json(503, {"success": False, "error": "overseer not running — POST /overseer/start first"})
-                return
-            self._send_json(200, overseer.get_mcp_info())
         elif path == "/webhooks":
             if not self._check_auth():
                 self._send_json(401, {"success": False, "error": "Unauthorized"})
@@ -426,16 +410,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     for url, cfg in _webhooks.items()
                 ]
             self._send_json(200, {"success": True, "webhooks": hooks})
-        elif path == "/recovery/targets":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            include_sensitive = query_params.get("include_sensitive", "false").lower() == "true"
-            ri = RecoveryIntegration(config=VertexAIConfig(project_id="recovery", location="us-central1"), recovery_repo_path=".")
-            result = ri.load_targets(include_sensitive=include_sensitive)
-            status = 200 if result.get("success") else 404
-            self._send_json(status, result)
         elif path == "/a2a/agents":
             from vertex_orchestrator.a2a_router import get_router
             router = get_router()
@@ -543,14 +517,12 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     status_data = mgr.get_status()
                     loops_dict = dict(status_data.get("loops", {}))
                     alias_map = {
-                        "loop_1": "recovery_scanning",
                         "loop_2": "code_review",
                         "loop_3": "filesystem_monitoring",
                         "loop_4": "deployment_pipeline",
                         "loop_5": "research_knowledge_base"
                     }
                     name_map = {
-                        "loop_1": "Recovery Scanning",
                         "loop_2": "Code Review",
                         "loop_3": "Filesystem Monitoring",
                         "loop_4": "Deployment Pipeline",
@@ -573,12 +545,11 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                         e,
                     )
                 loops_info = {
-                    "loop_1": {"name": "Recovery Scanning", "interval": "15m", "status": "active"},
+                    "loop_1": {"name": "Scheduled Scanning", "interval": "15m", "status": "active"},
                     "loop_2": {"name": "Code Review", "interval": "30m", "status": "active"},
                     "loop_3": {"name": "Filesystem Monitoring", "interval": "1h", "status": "active"},
                     "loop_4": {"name": "Deployment Pipeline", "interval": "2h", "status": "active"},
                     "loop_5": {"name": "Research & Knowledge Base", "interval": "4h", "status": "active"},
-                    "recovery_scanning": {"name": "Recovery Scanning", "interval": "15m", "status": "active"},
                     "code_review": {"name": "Code Review", "interval": "30m", "status": "active"},
                     "filesystem_monitoring": {"name": "Filesystem Monitoring", "interval": "1h", "status": "active"},
                     "deployment_pipeline": {"name": "Deployment Pipeline", "interval": "2h", "status": "active"},
@@ -1414,7 +1385,7 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             elif path.startswith("/loops/") and path.endswith("/run"):
                 target_loop = path[len("/loops/"): -len("/run")].strip("/")
             else:
-                target_loop = body.get("loop_id", body.get("loop", "recovery_scanning"))
+                target_loop = body.get("loop_id", body.get("loop", "loop_1"))
             dry_run = body.get("dry_run", query_params.get("dry", "1") in ("1", "true", "True"))
             exec_res = None
             try:
@@ -1604,99 +1575,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 ],
             })
 
-        elif path == "/recovery/status":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            home = os.environ.get("USERPROFILE", os.environ.get("HOME", ""))
-            # Try MasterRecovery3 first, then MasterRecovery2 in FoundRepos
-            mr3 = os.path.join(home, "OneDrive", "ConsolidatedDevelopment", "MasterRecovery3")
-            mr2 = os.path.join(home, "Documents", "JayLang085MR4", "OneDrive", "ConsolidatedDevelopment", "FoundRepos", "MasterRecovery2")
-            recovery_repo = mr3 if os.path.exists(mr3) else mr2
-            ri = RecoveryIntegration(config=config, recovery_repo_path=recovery_repo)
-            report = ri.full_status_report()
-            self._send_json(200, {"success": True, "report": report})
-
-        elif path == "/recovery/analyze-seeds":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            home = os.environ.get("USERPROFILE", os.environ.get("HOME", ""))
-            # Try MasterRecovery3 first, then MasterRecovery2 in FoundRepos
-            mr3 = os.path.join(home, "OneDrive", "ConsolidatedDevelopment", "MasterRecovery3")
-            mr2 = os.path.join(home, "Documents", "JayLang085MR4", "OneDrive", "ConsolidatedDevelopment", "FoundRepos", "MasterRecovery2")
-            recovery_repo = mr3 if os.path.exists(mr3) else mr2
-            ri = RecoveryIntegration(config=config, recovery_repo_path=recovery_repo)
-            seed_info = body.get("seed_info", {})
-            result = ri.analyze_seed_paths(seed_info)
-            self._send_json(200, result)
-
-        elif path == "/recovery/passphrases":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            ri = RecoveryIntegration(config=config, recovery_repo_path=".")
-            base_passphrases = body.get("passphrases", [])
-            result = ri.generate_passphrase_variants(base_passphrases)
-            self._send_json(200, result)
-
-        elif path == "/overseer/start":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            result = overseer.start()
-            self._send_json(200, result)
-
-        elif path == "/overseer/stop":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            result = overseer.stop()
-            self._send_json(200, result)
-
-        elif path == "/overseer/mcp":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            if not overseer.is_running():
-                self._send_json(503, {"success": False, "error": "overseer not running — POST /overseer/start first"})
-                return
-            result = overseer.proxy_mcp(body)
-            self._send_json(200, result)
-
-        elif path.startswith("/overseer/proxy/"):
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            if not overseer.is_running():
-                self._send_json(503, {"success": False, "error": "overseer not running — POST /overseer/start first"})
-                return
-            # Strip /overseer/proxy prefix and forward to recovery-overseer
-            overseer_path = "/" + path[len("/overseer/proxy/"):]
-            result = overseer.proxy_request("POST", overseer_path, body)
-            self._send_json(200, result)
-
-        elif path == "/recovery/analyze-log":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            ri = RecoveryIntegration(config=config, recovery_repo_path=".")
-            log_path = body.get("log_path", "")
-            result = ri.analyze_scanner_log(log_path)
-            self._send_json(200, result)
-
         elif path == "/cline/execute":
             if not self._check_auth():
                 self._send_json(401, {"success": False, "error": "Unauthorized"})
@@ -1734,7 +1612,7 @@ def run_server(host: str = "0.0.0.0", port: int = 8000) -> None:
     print(f"  Auth: {'ENABLED (ORCHESTRATOR_API_KEY set)' if os.environ.get('ORCHESTRATOR_API_KEY') else 'OPEN (no key set — local dev only)'}")
     print(f"  Fallback: {'ENABLED' if fallback_enabled else 'DISABLED'} (Ollama at 127.0.0.1:11434)")
     print(f"  File access: restricted to {os.environ.get('ORCHESTRATOR_ALLOWED_BASE', '<ConsolidatedDevelopment>')}")
-    print(f"  Endpoints: /health, /fallback/status, /execute, /batch, /providers, /telemetry/stream, /recovery/*, /overseer/*, /culina/*, /cline/execute, /webhooks/*, /a2a/*")
+    print(f"  Endpoints: /health, /fallback/status, /execute, /batch, /providers, /telemetry/stream, /culina/*, /cline/execute, /webhooks/*, /a2a/*, /loops/*")
     print(f"  Press Ctrl+C to stop")
     try:
         server.serve_forever()

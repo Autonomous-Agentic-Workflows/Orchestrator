@@ -243,7 +243,8 @@ class TestFleetLoading:
         assert "backup" in ids
         assert "git-profiles" in ids
         assert "agents-cli" in ids
-        assert count == 13
+        assert "dr-agent" not in ids  # carved out with the recovery product
+        assert count == 12
 
     def test_load_hub_agents_missing_file(self):
         r = A2ARouter()
@@ -563,10 +564,11 @@ class TestHierarchyAutoDetection:
         with patch("vertex_orchestrator.a2a_router.FLEET_CONFIG_FILE", config_file):
             r.load_fleet_agents()
 
-        # seed_finder → dr-agent (recovery specialist)
+        # seed_finder is no longer a built-in recovery specialist; fleet
+        # agents without a known role default to the orchestrator parent.
         sf = r.get_agent("fleet:seed_finder")
         assert sf is not None
-        assert sf.parent_id == "dr-agent"
+        assert sf.parent_id == "vertex-orchestrator"
         assert sf.level == 2
 
         # gemini_analyst → overseer (analytics)

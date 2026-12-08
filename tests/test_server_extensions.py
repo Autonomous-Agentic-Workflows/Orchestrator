@@ -79,7 +79,7 @@ class TestServerExtensions(unittest.TestCase):
         self.assertEqual(fake.response_code, 200)
         self.assertTrue(fake.response_body["success"])
         self.assertIn("loop_1", fake.response_body["loops"])
-        self.assertEqual(fake.response_body["loops"]["loop_1"]["name"], "Recovery Scanning")
+        self.assertEqual(fake.response_body["loops"]["loop_1"]["name"], "Scheduled Scanning")
 
     def test_post_loops_trigger(self):
         fake = FakeHandler("POST", "/loops/trigger", {"loop_id": "loop_1", "dry_run": True})
@@ -137,11 +137,11 @@ class TestServerExtensions(unittest.TestCase):
         self.assertTrue(fake_stop.response_body["success"])
 
     def test_loops_trigger_by_name(self):
-        fake_trigger = FakeHandler("POST", "/loops/trigger/recovery_scanning?dry=1")
+        fake_trigger = FakeHandler("POST", "/loops/trigger/code_review?dry=1")
         fake_trigger.do_POST()
         self.assertEqual(fake_trigger.response_code, 200)
         self.assertTrue(fake_trigger.response_body["success"])
-        self.assertEqual(fake_trigger.response_body["loop_id"], "recovery_scanning")
+        self.assertEqual(fake_trigger.response_body["loop_id"], "code_review")
         self.assertEqual(fake_trigger.response_body["mode"], "dry_run")
 
 
