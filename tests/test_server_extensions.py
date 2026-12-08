@@ -89,6 +89,7 @@ class TestServerExtensions(unittest.TestCase):
         self.assertTrue(fake.response_body["triggered"])
         self.assertEqual(fake.response_body["mode"], "dry_run")
 
+    @patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "test-project"})
     @patch("google.genai.Client")
     def test_ai_generate_vertex_ai(self, mock_client_cls):
         mock_client = MagicMock()
@@ -107,6 +108,26 @@ class TestServerExtensions(unittest.TestCase):
         self.assertTrue(fake.response_body["success"])
         self.assertEqual(fake.response_body["provider"], "vertex_ai")
         self.assertEqual(fake.response_body["content"], "Vertex AI generated response")
+
+    @patch.dict(os.environ, {}, clear=False)
+    def test_ai_generate_vertex_requires_project_or_key(self):
+        # With no GEMINI/GOOGLE API key and no GOOGLE_CLOUD_PROJECT, the
+        # Vertex branch must refuse with 400 instead of falling back to a
+        # built-in project id (see SCRUB-REMAINING.md / split plan §6).
+        env_backup = {k: os.environ.pop(k) for k in
+                      ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+                      if k in os.environ}
+        try:
+            fake = FakeHandler("POST", "/ai/generate", {
+                "prompt": "Summarize status",
+                "provider": "vertex_ai",
+                "model": "gemini-2.5-flash"
+            })
+            fake.do_POST()
+            self.assertEqual(fake.response_code, 400)
+            self.assertIn("GOOGLE_CLOUD_PROJECT", fake.response_body["error"])
+        finally:
+            os.environ.update(env_backup)
 
     def test_post_and_get_telemetry(self):
         fake_post = FakeHandler("POST", "/telemetry", {
