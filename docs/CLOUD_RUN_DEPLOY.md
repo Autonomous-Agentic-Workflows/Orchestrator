@@ -10,7 +10,7 @@ containerized deployment.
 
 ```bash
 # Set variables
-PROJECT_ID=master-recovery-hub-2026
+PROJECT_ID=<your-gcp-project-id>   # set GOOGLE_CLOUD_PROJECT per environment
 REGION=us-east1
 IMAGE=gcr.io/${PROJECT_ID}/vertex-orchestrator
 SERVICE=vertex-orchestrator
@@ -24,7 +24,7 @@ gcloud run deploy ${SERVICE} \
   --region ${REGION} \
   --port 8000 \
   --set-env-vars="ORCHESTRATOR_FALLBACK=false" \
-  --set-secrets="ORCHESTRATOR_API_KEY=orchestrator-api-key:latest,GOOGLE_CLOUD_PROJECT=master-recovery-hub-2026" \
+  --set-secrets="ORCHESTRATOR_API_KEY=orchestrator-api-key:latest,GOOGLE_CLOUD_PROJECT=<your-gcp-project-id>" \
   --no-allow-unauthenticated \
   --project ${PROJECT_ID}
 

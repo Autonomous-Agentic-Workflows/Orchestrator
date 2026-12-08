@@ -78,7 +78,7 @@ from topology section 2. 5 Cloud Run services across 3 regions.
 ### 7. Klarity Security Fix (P1)
 ```
 gcloud run services update klarity --no-allow-unauthenticated \
-  --region=us-east1 --project=master-recovery-hub-2026
+  --region=us-east1 --project=<GOOGLE_CLOUD_PROJECT>
 ```
 
 ### 8. API Key Rotation (P1)

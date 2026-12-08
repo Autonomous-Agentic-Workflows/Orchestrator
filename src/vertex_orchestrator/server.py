@@ -381,7 +381,7 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     {
                         "name": "vertex_ai",
                         "models": ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-1.5-pro"],
-                        "project": os.environ.get("GOOGLE_CLOUD_PROJECT", "master-recovery-hub-2026"),
+                        "project": os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
                     },
                     {
                         "name": "openrouter",
@@ -490,7 +490,7 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 "success": True,
                 "client": "HermesBridgeClient",
                 "server_version": "1.4.0",
-                "active_project": os.environ.get("GOOGLE_CLOUD_PROJECT", "master-recovery-hub-2026"),
+                "active_project": os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
                 "port": 8000,
                 "supported_runners": ["crewai", "autogen", "aider", "cline", "openrouter", "ollama", "vertex_ai"],
                 "a2a_bus_active": True,
@@ -1297,8 +1297,15 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     from google.genai import types
 
                     gemini_api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-                    project_id = os.environ.get("GOOGLE_CLOUD_PROJECT", "master-recovery-hub-2026")
+                    project_id = os.environ.get("GOOGLE_CLOUD_PROJECT", "")
                     location = os.environ.get("VERTEXAI_LOCATION", "us-central1")
+
+                    if not gemini_api_key and not project_id:
+                        self._send_json(400, {
+                            "success": False,
+                            "error": "Vertex AI needs GEMINI_API_KEY/GOOGLE_API_KEY or GOOGLE_CLOUD_PROJECT (required env var; no fallback project)",
+                        })
+                        return
 
                     if gemini_api_key:
                         client = genai.Client(api_key=gemini_api_key)
@@ -1354,7 +1361,7 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 "client_id": client_id,
                 "session_token": f"devgate-{os.urandom(8).hex()}",
                 "server_version": "1.4.0",
-                "active_project": os.environ.get("GOOGLE_CLOUD_PROJECT", "master-recovery-hub-2026"),
+                "active_project": os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
             })
             return
 
@@ -1603,8 +1610,25 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "not found"})
 
 
+def validate_startup_environment() -> None:
+    """Fail fast when required environment configuration is missing.
+
+    ``GOOGLE_CLOUD_PROJECT`` carries no built-in default: each deployment
+    must set the GCP project id explicitly. Call this before binding the
+    server so misconfiguration surfaces at startup instead of on the first
+    Vertex AI call.
+    """
+    if not os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip():
+        raise RuntimeError(
+            "GOOGLE_CLOUD_PROJECT is required. Set it to the GCP project id "
+            "used for Vertex AI before starting the server (there is no "
+            "built-in fallback project)."
+        )
+
+
 def run_server(host: str = "0.0.0.0", port: int = 8000) -> None:
     """Start the orchestrator REST API server."""
+    validate_startup_environment()
     server = ThreadingHTTPServer((host, port), OrchestratorHandler)
     fallback_enabled = os.environ.get("ORCHESTRATOR_FALLBACK", "true").lower() in ("true", "1", "yes")
     print(f"Vertex Orchestrator backend running on http://{host}:{port}")
