@@ -143,3 +143,14 @@ class TestRepoRoot:
         root = paths.repo_root()
         assert (root / "src").is_dir()
         assert (root / "pyproject.toml").is_file()
+
+class TestTelemetryLog:
+    """The telemetry JSONL sink resolves through paths, never a hardcode."""
+
+    def test_override_wins(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("ORCHESTRATOR_TELEMETRY_LOG", str(tmp_path / "t.jsonl"))
+        assert paths.telemetry_log_file() == paths.normalize(tmp_path / "t.jsonl")
+
+    def test_default_is_under_user_home(self, monkeypatch):
+        monkeypatch.delenv("ORCHESTRATOR_TELEMETRY_LOG", raising=False)
+        assert paths.telemetry_log_file() == paths.user_home() / "logs" / "telemetry.jsonl"

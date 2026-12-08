@@ -8,6 +8,7 @@ Environment overrides:
     ORCHESTRATOR_ALLOWED_BASE     Base directory EDIT tasks are confined to
     ORCHESTRATOR_DEVELOPMENT_BASE Root searched for recovery repositories
     ORCHESTRATOR_RECOVERY_REPO    Explicit recovery repository path
+    ORCHESTRATOR_TELEMETRY_LOG    Telemetry JSONL sink (``/telemetry`` routes)
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ __all__ = [
     "recovery_repo",
     "recovery_repo_candidates",
     "repo_root",
+    "telemetry_log_file",
     "user_home",
 ]
 
@@ -179,3 +181,16 @@ def recovery_repo() -> Path:
         return normalize(override)
     found = _first_existing(recovery_repo_candidates())
     return found if found is not None else repo_root()
+
+
+def telemetry_log_file() -> Path:
+    """Return the telemetry JSONL sink used by ``/telemetry`` routes.
+
+    Resolution order: the ``ORCHESTRATOR_TELEMETRY_LOG`` override, then
+    ``<user home>/logs/telemetry.jsonl``. The engine must never write to a
+    hard-coded authoring-machine directory.
+    """
+    override = _env_path("ORCHESTRATOR_TELEMETRY_LOG")
+    if override is not None:
+        return normalize(override)
+    return user_home() / "logs" / "telemetry.jsonl"

@@ -45,6 +45,7 @@ and `google-genai` (all declared in `pyproject.toml`; dev extras add `pytest`).
 | `ORCHESTRATOR_FALLBACK` | No | `true` | Enables automatic Ollama fallback when Vertex AI fails |
 | `ORCHESTRATOR_HOST` / `ORCHESTRATOR_PORT` | No | `0.0.0.0` / `8000` | Server bind address (Dockerfile sets both) |
 | `ORCHESTRATOR_ALLOWED_BASE` | No | first existing dev base | Base dir for EDIT `file_path` restriction |
+| `ORCHESTRATOR_TELEMETRY_LOG` | No | `~/logs/telemetry.jsonl` | Telemetry JSONL sink for `/telemetry` routes |
 | `ORCHESTRATOR_DEVELOPMENT_BASE` | No | see `paths.py` | Replaces the default roots searched for sibling repos |
 | `ORCHESTRATOR_RECOVERY_REPO` | No | first existing candidate | Explicit recovery repository path |
 
@@ -72,11 +73,9 @@ filesystem boundary. Do not hardcode machine-specific locations.
 | `paths.recovery_repo()` | Recovery repository to operate on |
 | `paths.development_bases()` | Ordered roots searched for sibling repositories |
 
-**Known follow-up**: `server.py`'s `/execute` route (the `"file_path" in
-body` branch) still resolves the confinement base inline with
-`os.path.normpath(os.path.abspath(...))` instead of calling
-`paths.allowed_base()` / `paths.is_within()`. New code must use
-`paths.py`; migrating that route is an open TODO.
+**Known follow-up**: resolved — the `/execute` route now confines
+`file_path` via `paths.allowed_base()` / `paths.is_within()`. New code
+must keep using `paths.py` for every filesystem boundary.
 
 ## Phantom modules
 

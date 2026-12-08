@@ -4,7 +4,8 @@ Culina AI Studio Orchestrator is a TypeScript/React app (Express +
 WebSocket + Gemini AI + Firebase + PostgreSQL) that provides
 enterprise recovery orchestration, legacy contact management, Google
 Keep notes, and Live API integration. This module lets the Python
-vertex_orchestrator act as its parent, mirroring OverseerManager.
+vertex_orchestrator act as its parent, managing the subprocess
+lifecycle and proxying requests to it.
 
 Architecture:
 
@@ -44,13 +45,26 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 import json as _json
 
+from vertex_orchestrator import paths
+
 logger = logging.getLogger(__name__)
 
-# Default port for the culina-ai Node.js service (offset from overseer's 3000)
+# Default port for the culina-ai Node.js service
 DEFAULT_CULINA_PORT = 3001
 
-# Where the culina-ai source lives
-CULINA_DIR = Path(os.environ.get("CULINA_DIR", "/home/conor-ops/culina-ai"))
+# Where the culina-ai source lives: CULINA_DIR env override, then the
+# development bases (sibling repo), then the user's home directory.
+def _default_culina_dir() -> Path:
+    for base in paths.development_bases():
+        candidate = base / "culina-ai"
+        if candidate.is_dir():
+            return candidate
+    return paths.user_home() / "culina-ai"
+
+
+CULINA_DIR = Path(
+    os.environ.get("CULINA_DIR", "") or str(_default_culina_dir())
+)
 
 
 class CulinaProcess:

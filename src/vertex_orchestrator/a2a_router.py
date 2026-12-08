@@ -35,16 +35,32 @@ from typing import Any, Optional
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
+from vertex_orchestrator import paths
+
 logger = logging.getLogger(__name__)
 
-# Agent hub state file (shared with agent-hub-monitor.py)
+# Agent hub state file (shared with agent-hub-monitor.py). Defaults to the
+# user's home directory; overridable per deployment via AGENT_HUB_STATE.
+def _default_hub_state_file() -> Path:
+    return paths.user_home() / ".agent-hub-state.json"
+
+
 HUB_STATE_FILE = Path(
-    os.environ.get("AGENT_HUB_STATE", "/home/conor-ops/.agent-hub-state.json")
+    os.environ.get("AGENT_HUB_STATE", "") or _default_hub_state_file()
 )
 
-# MasterRecoveryAgents fleet config
+# External fleet config. Defaults to scanning the development bases for a
+# sibling fleet repo; overridable via FLEET_CONFIG.
+def _default_fleet_config_file() -> Path:
+    for base in paths.development_bases():
+        candidate = base / "MasterRecoveryAgents" / "config" / "agents.json"
+        if candidate.is_file():
+            return candidate
+    return paths.user_home() / "MasterRecoveryAgents" / "config" / "agents.json"
+
+
 FLEET_CONFIG_FILE = Path(
-    os.environ.get("FLEET_CONFIG", "/home/conor-ops/MasterRecoveryAgents/config/agents.json")
+    os.environ.get("FLEET_CONFIG", "") or _default_fleet_config_file()
 )
 
 

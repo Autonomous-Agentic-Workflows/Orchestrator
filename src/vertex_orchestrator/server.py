@@ -67,6 +67,7 @@ if _src_dir not in sys.path:
 
 
 from vertex_orchestrator.config import OllamaConfig, VertexAIConfig
+from vertex_orchestrator import paths as _paths
 from vertex_orchestrator.orchestrator import Orchestrator, TaskType
 from vertex_orchestrator.event_log import (
     log_request, log_security,
@@ -561,9 +562,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             limit = int(query_params.get("limit", 50))
             with _telemetry_lock:
                 recent = list(_telemetry_history[-limit:])
-            if not recent and os.path.exists("/home/conor-ops/logs/telemetry.jsonl"):
+            if not recent and _telemetry_log_file().exists():
                 try:
-                    with open("/home/conor-ops/logs/telemetry.jsonl", "r", encoding="utf-8") as f:
+                    with open(_telemetry_log_file(), "r", encoding="utf-8") as f:
                         lines = f.readlines()
                         recent = [json.loads(l) for l in lines[-limit:] if l.strip()]
                 except Exception:
@@ -1171,7 +1172,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             if provider == "openrouter":
                 api_key = os.environ.get("OPENROUTER_API_KEY", "")
                 if not api_key:
-                    for env_path in ["/home/conor-ops/.env", os.path.expanduser("~/.env"), ".env"]:
+                    for env_path in [str(_paths.user_home() / ".env"),
+                                 os.path.expanduser("~/.env"), ".env"]:
                         if os.path.exists(env_path):
                             with open(env_path, "r") as ef:
                                 for line in ef:
@@ -1374,8 +1376,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 if len(_telemetry_history) > 500:
                     _telemetry_history.pop(0)
             try:
-                os.makedirs("/home/conor-ops/logs", exist_ok=True)
-                with open("/home/conor-ops/logs/telemetry.jsonl", "a", encoding="utf-8") as f:
+                log_file = _paths.telemetry_log_file()
+                log_file.parent.mkdir(parents=True, exist_ok=True)
+                with open(log_file, "a", encoding="utf-8") as f:
                     f.write(json.dumps(body, default=str) + "\n")
             except Exception:
                 pass
@@ -1529,20 +1532,15 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             if "system_message" in body:
                 kwargs["system_message"] = body["system_message"]
             if "file_path" in body:
-                # Security: restrict file_path to ConsolidatedDevelopment only
+                # Security: restrict file_path to the allowed base
+                # (ORCHESTRATOR_ALLOWED_BASE, else the first development
+                # base — resolved by paths.py)
                 file_path = body["file_path"]
-                allowed_base = os.environ.get("ORCHESTRATOR_ALLOWED_BASE", "")
-                if not allowed_base:
-                    # Default to ConsolidatedDevelopment
-                    home = os.environ.get("USERPROFILE", os.environ.get("HOME", ""))
-                    allowed_base = os.path.join(home, "OneDrive", "ConsolidatedDevelopment")
-                # Normalize both paths for comparison
-                norm_file = os.path.normpath(os.path.abspath(file_path))
-                norm_base = os.path.normpath(os.path.abspath(allowed_base))
-                if not norm_file.startswith(norm_base):
+                allowed_base = _paths.allowed_base()
+                if not _paths.is_within(allowed_base, file_path):
                     self._send_json(403, {
                         "success": False,
-                        "error": f"file_path must be within {norm_base}"
+                        "error": f"file_path must be within {allowed_base}"
                     })
                     return
                 kwargs["file_path"] = file_path

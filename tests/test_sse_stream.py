@@ -28,7 +28,7 @@ import pytest
 # agent_bus is NOT part of this repo: it lives only on the original
 # authoring machine and the /agent_bus SSE feature is feature-flagged off
 # here. Skip the whole module instead of failing collection. See
-# PHANTOM-MODULES.md. The orphaned /home/conor-ops sys.path hacks were
+# PHANTOM-MODULES.md. Leftover machine-specific sys.path hacks were
 # removed.
 try:
     import agent_bus
