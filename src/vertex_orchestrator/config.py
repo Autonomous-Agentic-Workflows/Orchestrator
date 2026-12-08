@@ -66,10 +66,12 @@ class OllamaConfig:
 
     endpoint: str = "127.0.0.1:11434"
     temperature: float = 0.2
+    # Defaults restored to the documented gemma4 fleet (matches tests,
+    # ClineConfig's default, and server.py's SSE fallback model).
     model_mapping: dict = field(default_factory=lambda: {
-        "analysis": "glm-5.2:cloud",
-        "conversation": "glm-5.2:cloud",
-        "edit": "ollama-kb-coder:latest",
+        "analysis": "gemma4:31b",
+        "conversation": "gemma4:26b",
+        "edit": "gemma4:26b",
     })
 
     def __post_init__(self) -> None:

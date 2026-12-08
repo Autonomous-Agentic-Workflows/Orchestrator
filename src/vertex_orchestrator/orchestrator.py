@@ -383,7 +383,24 @@ class Orchestrator:
             except Exception as e:
                 logger.warning("Centaur Gate check encountered error: %s", e)
 
-        from compute_waterfall import ComputeTask, get_compute_waterfall
+        # compute_waterfall is a phantom module here (see PHANTOM-MODULES.md):
+        # it exists on the authoring machine but is not part of this repo.
+        try:
+            from compute_waterfall import ComputeTask, get_compute_waterfall
+        except ImportError as e:
+            logger.warning(
+                "compute_waterfall unavailable, cannot execute via waterfall: %s "
+                "(see PHANTOM-MODULES.md)",
+                e,
+            )
+            return OrchestratorResult(
+                success=False,
+                error=(
+                    f"Optional module 'compute_waterfall' is not installed in this "
+                    f"deployment (see PHANTOM-MODULES.md): {e}"
+                ),
+                runner_used="compute_waterfall",
+            )
 
         waterfall = get_compute_waterfall()
         compute_task = ComputeTask(

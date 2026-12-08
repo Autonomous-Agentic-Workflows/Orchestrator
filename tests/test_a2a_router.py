@@ -311,9 +311,16 @@ class TestAgentsCliManager:
     def test_version(self):
         from vertex_orchestrator.agents_cli_manager import AgentsCliManager
         cli = AgentsCliManager()
-        result = cli.version()
+        # The agents-cli binary is not installed in every environment
+        # (and CI), so mock the subprocess layer and assert the version()
+        # delegating path instead of shelling out.
+        with patch.object(AgentsCliManager, "_run_cli",
+                          return_value={"success": True, "returncode": 0,
+                                        "stdout": "agents-cli 1.3.1", "stderr": ""}) as mock_run:
+            result = cli.version()
         assert result["success"] is True
         assert "1.3" in result["stdout"]
+        mock_run.assert_called_once_with(["--version"])
 
     def test_playground_not_running(self):
         from vertex_orchestrator.agents_cli_manager import AgentsCliManager

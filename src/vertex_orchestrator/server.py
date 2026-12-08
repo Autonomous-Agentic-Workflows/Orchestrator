@@ -48,6 +48,7 @@ Endpoints:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -61,19 +62,28 @@ from datetime import datetime, timezone
 from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-# Ensure parent directory and root /home/conor-ops are in sys.path for standalone script execution
 _src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _src_dir not in sys.path:
     sys.path.insert(0, _src_dir)
-for _extra_p in ("/home/conor-ops", "/home/conor-ops/lib"):
-    if os.path.exists(_extra_p) and _extra_p not in sys.path:
-        sys.path.append(_extra_p)
 
 
 from vertex_orchestrator.config import OllamaConfig, VertexAIConfig
 from vertex_orchestrator.orchestrator import Orchestrator, TaskType
 from vertex_orchestrator.event_log import (
     log_request, log_recovery, log_overseer, log_security,
+)
+
+logger = logging.getLogger("vertex_orchestrator.server")
+
+# Phantom modules (see PHANTOM-MODULES.md): imported by a few routes but
+# not present in this checkout — they live on the original authoring
+# machine. Routes that need them degrade to a 503 answer instead of
+# crashing the server.
+PHANTOM_MODULES = (
+    "compute_waterfall",
+    "dcc_governance",
+    "autonomous_loops",
+    "agent_bus",
 )
 
 
@@ -248,6 +258,26 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _phantom_module_response(self, module_name: str, err: Exception) -> None:
+        """Answer 503 when a route needs a phantom module that is missing.
+
+        Phantom modules (see PHANTOM-MODULES.md) exist on the original
+        authoring machine but are not part of this checkout. The route's
+        own code path above is untouched; only the missing-import case
+        answers here so callers get a clear, actionable error instead of
+        a bare ``ModuleNotFoundError`` traceback at HTTP 500.
+        """
+        logger.warning(
+            "route unavailable: phantom module '%s' is not installed (%s) — see PHANTOM-MODULES.md",
+            module_name, err,
+        )
+        self._send_json(503, {
+            "success": False,
+            "error": f"Optional module '{module_name}' is not installed in this deployment.",
+            "module": module_name,
+            "hint": "See PHANTOM-MODULES.md in the repository root.",
+        })
 
     def _check_auth(self, query_params: dict | None = None) -> bool:
         """Check API key auth. Returns True if authorized or no key configured."""
@@ -441,6 +471,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 wf = get_compute_waterfall()
                 audit = wf.audit_waterfall()
                 self._send_json(200, {"success": True, **audit})
+            except ImportError as e:
+                self._phantom_module_response("compute_waterfall", e)
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
         elif path == "/waterfall/metrics":
@@ -448,6 +480,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 from compute_waterfall import get_compute_waterfall
                 wf = get_compute_waterfall()
                 self._send_json(200, {"success": True, "metrics": wf.get_metrics()})
+            except ImportError as e:
+                self._phantom_module_response("compute_waterfall", e)
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
         elif path == "/dcc/pending":
@@ -455,6 +489,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 from dcc_governance import get_dcc_governance
                 gov = get_dcc_governance()
                 self._send_json(200, {"success": True, "pending_requests": gov.gate.get_pending_requests()})
+            except ImportError as e:
+                self._phantom_module_response("dcc_governance", e)
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
         elif path == "/ai/live/config":
@@ -528,6 +564,14 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     status_data["loops"] = loops_dict
                     self._send_json(200, {"success": True, **status_data})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    # autonomous_loops is a phantom module (see
+                    # PHANTOM-MODULES.md); the static catalog below is the
+                    # designed fallback for that case.
+                    logger.warning(
+                        "phantom module 'autonomous_loops' not installed (%s) — serving static loop catalog; see PHANTOM-MODULES.md",
+                        e,
+                    )
                 loops_info = {
                     "loop_1": {"name": "Recovery Scanning", "interval": "15m", "status": "active"},
                     "loop_2": {"name": "Code Review", "interval": "30m", "status": "active"},
@@ -987,6 +1031,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 decision = wf.route(task)
                 self._send_json(200, {"success": True, "routing": decision.to_dict()})
                 return
+            except ImportError as e:
+                self._phantom_module_response("compute_waterfall", e)
+                return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
                 return
@@ -1017,6 +1064,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"success": outcome.success, "outcome": outcome.to_dict()})
                 _fire_webhooks("waterfall.execute", outcome.to_dict())
                 return
+            except ImportError as e:
+                self._phantom_module_response("compute_waterfall", e)
+                return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
                 return
@@ -1041,6 +1091,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = gov.validate_delegation(parent_ctx, child_ctx)
                 self._send_json(200, {"success": True, "validation": res.to_dict()})
                 return
+            except ImportError as e:
+                self._phantom_module_response("dcc_governance", e)
+                return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
                 return
@@ -1064,6 +1117,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 self._send_json(status, {"success": ok, "token_or_error": token_or_err, "request_id": req_id})
                 _fire_webhooks("dcc.approved", {"request_id": req_id, "approver": approver})
                 return
+            except ImportError as e:
+                self._phantom_module_response("dcc_governance", e)
+                return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
                 return
@@ -1085,6 +1141,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 status = 200 if ok else 400
                 self._send_json(status, {"success": ok, "message": msg, "request_id": req_id})
                 _fire_webhooks("dcc.rejected", {"request_id": req_id, "approver": approver, "reason": reason})
+                return
+            except ImportError as e:
+                self._phantom_module_response("dcc_governance", e)
                 return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
@@ -1363,6 +1422,11 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 mgr = autonomous_loops.get_loop_manager()
                 exec_res = mgr.trigger_loop(target_loop, dry_run=dry_run)
             except Exception as err:
+                if isinstance(err, ImportError):
+                    logger.warning(
+                        "phantom module 'autonomous_loops' not installed (%s) — reporting loop as triggered_async; see PHANTOM-MODULES.md",
+                        err,
+                    )
                 exec_res = {"status": "triggered_async", "note": str(err)}
 
             self._send_json(200, {
@@ -1387,6 +1451,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = mgr.start_loop(target_loop)
                 self._send_json(200, {"success": True, **res})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    logger.warning("phantom module 'autonomous_loops' not installed (%s) — see PHANTOM-MODULES.md", e)
                 self._send_json(200, {"success": True, "status": "started", "loop": target_loop, "note": str(e)})
             return
 
@@ -1401,6 +1467,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = mgr.stop_loop(target_loop)
                 self._send_json(200, {"success": True, **res})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    logger.warning("phantom module 'autonomous_loops' not installed (%s) — see PHANTOM-MODULES.md", e)
                 self._send_json(200, {"success": True, "status": "stopped", "loop": target_loop, "note": str(e)})
             return
 
@@ -1414,6 +1482,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = mgr.start_all()
                 self._send_json(200, {"success": True, **res})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    logger.warning("phantom module 'autonomous_loops' not installed (%s) — see PHANTOM-MODULES.md", e)
                 self._send_json(200, {"success": True, "status": "started_all", "note": str(e)})
             return
 
@@ -1427,6 +1497,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = mgr.stop_all()
                 self._send_json(200, {"success": True, **res})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    logger.warning("phantom module 'autonomous_loops' not installed (%s) — see PHANTOM-MODULES.md", e)
                 self._send_json(200, {"success": True, "status": "stopped_all", "note": str(e)})
             return
 

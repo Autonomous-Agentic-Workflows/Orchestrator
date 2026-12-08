@@ -5,6 +5,12 @@ description = "Unified orchestration of CrewAI, AutoGen, and Aider via Google Ve
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.0",
+    # Runtime Vertex AI / Gemini stack. orchestrator.py's fallback
+    # detection imports google.api_core.exceptions lazily and server.py's
+    # /ai/generate route imports google.genai lazily; the tests assert
+    # that behavior and require both packages present.
+    "google-api-core>=2.0",
+    "google-genai>=1.0",
 ]
 
 [project.optional-dependencies]
