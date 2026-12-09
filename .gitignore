@@ -7,6 +7,8 @@ dist/
 build/
 .venv/
 .env
+# Machine-local runtime wiring (e.g. laptop-local Ollama fallback), never commit.
+.env.local
 .aider*
 *.log
 

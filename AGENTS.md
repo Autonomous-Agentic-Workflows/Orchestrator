@@ -57,7 +57,11 @@ See `.env.example` for a starting template (placeholders only — no real secret
 - `TaskType.CONVERSATION` → AutoGen (multi-agent dialogue) — `orchestrator.py:105`
 - `TaskType.EDIT` → Aider (direct file editing) — `orchestrator.py:106`
 - Fallback chain: Vertex AI → local Ollama (`OllamaConfig`, default models
-  `gemma4:31b` analysis / `gemma4:26b` conversation+edit) → OpenRouter tier
+  `gemma4:31b` analysis / `gemma4:26b` conversation+edit) → OpenRouter tier.
+  `OllamaConfig` reads `OLLAMA_HOST`, `OLLAMA_MODEL_ANALYSIS` /
+  `_CONVERSATION` / `_EDIT` and `OLLAMA_THINK` from the environment at
+  construction time, so a laptop-local wiring (`.env.local`, git-ignored)
+  can repoint every fallback path — see `docs/LOCAL-FALLBACK-RUNTIME.md`.
 
 ## Path resolution
 
@@ -102,6 +106,11 @@ payload instead of crashing. See PHANTOM-MODULES.md.
   `_run_cli` — the real `agents-cli` binary is not installed everywhere
 - Heavy optional deps (crewai, pyautogen, aider-chat) are **not** installed
   for the default test run; they are only needed to exercise real runners
+- The test suite asserts the **default** Ollama model mapping — do not export
+  `OLLAMA_*` from a machine-local `.env.local` before running pytest, or the
+  env-responsive `OllamaConfig` defaults will change the expected models
+  (`docs/LOCAL-FALLBACK-RUNTIME.md` covers the real-Ollama smoke tests, which
+  additionally need `pip install litellm` in the venv)
 
 ## Server route map (selected)
 

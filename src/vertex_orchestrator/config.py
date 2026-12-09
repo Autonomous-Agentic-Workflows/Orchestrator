@@ -5,6 +5,34 @@ import os
 from dataclasses import dataclass, field
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    """Read a boolean env var (accepts 1/true/yes, case-insensitive)."""
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _default_ollama_endpoint() -> str:
+    return os.environ.get("OLLAMA_HOST", "127.0.0.1:11434")
+
+
+def _default_ollama_model_mapping() -> dict:
+    """Default Ollama model mapping, overridable per task type via env.
+
+    ``OLLAMA_MODEL_ANALYSIS`` / ``OLLAMA_MODEL_CONVERSATION`` /
+    ``OLLAMA_MODEL_EDIT`` each override one slot; unspecified slots keep
+    the documented gemma4 fleet defaults.
+    """
+    return {
+        "analysis": os.environ.get("OLLAMA_MODEL_ANALYSIS", "gemma4:31b"),
+        "conversation": os.environ.get(
+            "OLLAMA_MODEL_CONVERSATION", "gemma4:26b"
+        ),
+        "edit": os.environ.get("OLLAMA_MODEL_EDIT", "gemma4:26b"),
+    }
+
+
 @dataclass
 class VertexAIConfig:
     """Configuration for routing agent requests through Google Vertex AI.
@@ -64,15 +92,22 @@ class OllamaConfig:
     re-negotiating the Vertex AI model string.
     """
 
-    endpoint: str = "127.0.0.1:11434"
+    endpoint: str = field(
+        default_factory=lambda: _default_ollama_endpoint()
+    )
     temperature: float = 0.2
+    # ``think`` toggles Ollama's thinking mode for models that support it
+    # (OLLAMA_THINK env var). Passed to litellm only when True.
+    think: bool = field(
+        default_factory=lambda: _env_bool("OLLAMA_THINK")
+    )
     # Defaults restored to the documented gemma4 fleet (matches tests,
-    # ClineConfig's default, and server.py's SSE fallback model).
-    model_mapping: dict = field(default_factory=lambda: {
-        "analysis": "gemma4:31b",
-        "conversation": "gemma4:26b",
-        "edit": "gemma4:26b",
-    })
+    # ClineConfig's default, and server.py's SSE fallback model). Each
+    # slot can be overridden via OLLAMA_MODEL_* env vars — see
+    # _default_ollama_model_mapping.
+    model_mapping: dict = field(
+        default_factory=_default_ollama_model_mapping
+    )
 
     def __post_init__(self) -> None:
         if not self.endpoint:

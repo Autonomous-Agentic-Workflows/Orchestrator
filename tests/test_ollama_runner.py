@@ -144,3 +144,103 @@ class TestOllamaRunner:
         runner = OllamaRunner(config=cfg, task="do", task_type_value="analysis")
         runner.run(backend=capturing_backend)
         assert captured["temperature"] == 0.8
+
+class TestDefaultBackendThinkFlag:
+    """The default litellm backend should honor OllamaConfig.think."""
+
+    def test_think_false_omits_param(self, monkeypatch):
+        """Without think, litellm.completion must not receive a think kwarg."""
+        captured = {}
+
+        def stub_completion(**kwargs):
+            captured.update(kwargs)
+
+            messages = [
+                # Keep it structurally honest: mimic litellm's response shape.
+                type("Choice", (), {"message": type("Msg", (), {"content": "ok"})()})(),
+            ]
+            return type("Response", (), {"choices": messages})()
+
+        import sys
+        import types
+
+        stub = types.ModuleType("litellm")
+        stub.completion = stub_completion
+        monkeypatch.setitem(sys.modules, "litellm", stub)
+
+        cfg = OllamaConfig()
+        runner = OllamaRunner(config=cfg, task="do", task_type_value="analysis")
+        result = runner.run()
+        assert result.success is True
+        assert result.output == "ok"
+        assert "think" not in captured
+
+    def test_think_true_forwards_param(self, monkeypatch):
+        """think=True must be forwarded to litellm.completion."""
+        captured = {}
+
+        def stub_completion(**kwargs):
+            captured.update(kwargs)
+            messages = [
+                type("Choice", (), {"message": type("Msg", (), {"content": "ok"})()})(),
+            ]
+            return type("Response", (), {"choices": messages})()
+
+        import sys
+        import types
+
+        stub = types.ModuleType("litellm")
+        stub.completion = stub_completion
+        monkeypatch.setitem(sys.modules, "litellm", stub)
+
+        cfg = OllamaConfig(think=True)
+        runner = OllamaRunner(config=cfg, task="do", task_type_value="analysis")
+        result = runner.run()
+        assert result.success is True
+        assert captured["think"] is True
+
+
+class TestOrchestratorFallbackEnvWiring:
+    """The orchestrator's Ollama fallback must honor OLLAMA_* env overrides.
+
+    ``Orchestrator._run_ollama_fallback`` builds ``OllamaConfig`` via
+    ``from_vertex_config``; since the model-mapping default factory reads
+    OLLAMA_MODEL_* at construction, the fallback runner picks up
+    machine-local wiring (see .env.local) without code changes.
+    """
+
+    def test_fallback_runner_builds_config_from_env(self, monkeypatch):
+        from vertex_orchestrator.config import VertexAIConfig
+        from vertex_orchestrator.orchestrator import Orchestrator, TaskType
+        import vertex_orchestrator.ollama_runner as orm
+
+        for name in (
+            "OLLAMA_HOST", "OLLAMA_MODEL_ANALYSIS",
+            "OLLAMA_MODEL_CONVERSATION", "OLLAMA_MODEL_EDIT",
+            "OLLAMA_THINK",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("OLLAMA_MODEL_ANALYSIS", "gemma4-agentic")
+
+        captured = {}
+
+        class RecordingRunner:
+            def __init__(self, config, task, task_type_value,
+                         system_message=None, message=None):
+                captured["config"] = config
+                captured["task_type_value"] = task_type_value
+
+            def run(self):
+                return OllamaResult(success=True, output="ok", model="gemma4-agentic")
+
+        monkeypatch.setattr(orm, "OllamaRunner", RecordingRunner)
+
+        orch = Orchestrator(
+            config=VertexAIConfig(project_id="p", location="us-central1")
+        )
+        result = orch._run_ollama_fallback(TaskType.ANALYSIS, "analyze this")
+
+        assert result.success is True
+        assert captured["task_type_value"] == "analysis"
+        assert captured["config"].model_mapping["analysis"] == "gemma4-agentic"
+        assert captured["config"].endpoint == "127.0.0.1:11434"
