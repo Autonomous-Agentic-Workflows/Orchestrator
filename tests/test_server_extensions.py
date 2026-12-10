@@ -113,7 +113,7 @@ class TestServerExtensions(unittest.TestCase):
     def test_ai_generate_vertex_requires_project_or_key(self):
         # With no GEMINI/GOOGLE API key and no GOOGLE_CLOUD_PROJECT, the
         # Vertex branch must refuse with 400 instead of falling back to a
-        # built-in project id (see SCRUB-REMAINING.md / split plan §6).
+        # built-in project id (removed during the publication scrub).
         env_backup = {k: os.environ.pop(k) for k in
                       ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY", "GOOGLE_API_KEY")
                       if k in os.environ}

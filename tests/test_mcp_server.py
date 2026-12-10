@@ -12,8 +12,8 @@ def test_tools_list_has_expected_tools():
     assert "batch_execute" in tool_names
     assert "fallback_status" in tool_names
     assert "health" in tool_names
-    # Recovery/overseer tools were carved out with the recovery product
-    # (see RECOVERY-SPLIT-PLAN.md) and must not reappear here.
+    # Recovery/overseer tools were carved out of the codebase and must not
+    # reappear here (guarded by these assertions).
     assert "recovery_status" not in tool_names
     assert "recovery_targets" not in tool_names
     assert "overseer_status" not in tool_names

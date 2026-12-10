@@ -19,13 +19,13 @@ and `google-genai` (all declared in `pyproject.toml`; dev extras add `pytest`).
 
 ## Project structure
 
-- **Source**: `src/vertex_orchestrator/` — 14 Python modules:
+- **Source**: `src/vertex_orchestrator/` — 13 Python modules:
   - Core engine: `orchestrator.py`, `config.py`, `paths.py`
   - Runners: `crewai_runner.py`, `autogen_runner.py`, `aider_runner.py`, `ollama_runner.py`, `cline_runner.py`
   - Services: `server.py` (stdlib HTTP, ~40 routes), `mcp_server.py`, `a2a_router.py`, `event_log.py`
-  - Managers: `agents_cli_manager.py`, `culina_manager.py`
+  - Managers: `agents_cli_manager.py`
   - UI: `static/index.html`
-- **Tests**: `tests/` — 17 test files (189 passing, 1 module skipped);
+- **Tests**: `tests/` — 17 test files (199 passing, 1 skipped);
   `tests/test_sse_stream.py` is skipped because the `agent_bus` module is a
   phantom — see PHANTOM-MODULES.md
 - **Config**: `pyproject.toml` sets `pythonpath = ["src"]` and `testpaths = ["tests"]`
@@ -114,7 +114,7 @@ payload instead of crashing. See PHANTOM-MODULES.md.
 
 ## Server route map (selected)
 
-- Health/config: `/health`, `/providers`, `/fallback/status`, `/culina/status`
+- Health/config: `/health`, `/providers`, `/fallback/status`
 - Execution: `/execute`, `/batch`, `/cline/execute`, `/ai/generate`
 - A2A: `/a2a/route`, `/a2a/send`, `/a2a/broadcast`, `/a2a/agents`, `/a2a/messages`, `/a2a/tree`, …
 - Waterfall/DCC: `/waterfall/*`, `/dcc/*` (phantom-backed — see PHANTOM-MODULES.md)

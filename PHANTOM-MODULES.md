@@ -56,19 +56,9 @@ covered `server.py`'s `/telemetry/stream` SSE endpoint; that part will not
 run until either `agent_bus` is committed or the test file is split so the
 orchestrator-side SSE tests run standalone.
 
-## Decision needed before pushing public
+## Feature status
 
-1. **Commit the modules** — if `compute_waterfall.py`, `dcc_governance.py`,
-   `autonomous_loops.py`, `agent_bus.py` are still wanted in the product,
-   copy them from the authoring machine into `src/vertex_orchestrator/`
-   (they were sibling top-level imports, not package members), drop the
-   try/ImportError guards where appropriate, and delete this file.
-2. **Delete the features** — remove the `/waterfall/*`, `/dcc/*`, `/loops/*`
-   routes, the Centaur gate block, and `tests/test_sse_stream.py`, and drop
-   the guards.
-3. **Keep as-is** — the current copy ships feature-flagged: the server
-   starts clean everywhere, affected routes answer 503/200-with-note, and
-   nothing depends on code that is not in the repo.
-
-Option 3 is what the working copy implements; the guards in `server.py` and
-`orchestrator.py` are additive and leave every other code path untouched.
+This repository ships the four integrations **feature-flagged** (option
+3, decided for publication): the server starts clean everywhere, affected
+routes answer 503/200-with-note, and nothing depends on code that is not
+in the repo.

@@ -1,4 +1,4 @@
-"""Tests for the A2A routing harness and Culina manager."""
+"""Tests for the A2A routing harness."""
 import json
 import os
 import tempfile
@@ -180,7 +180,7 @@ class TestFleetLoading:
         state_file = tmp_path / "state.json"
         state_data = {
             "agents": {
-                "dr-agent": {"status": "healthy"},
+                "ops-agent": {"status": "healthy"},
                 "backup": {"status": "degraded"},
             }
         }
@@ -193,7 +193,7 @@ class TestFleetLoading:
         assert count == 2
         agents = r.list_agents()
         ids = [a["id"] for a in agents]
-        assert "dr-agent" in ids
+        assert "ops-agent" in ids
         assert "backup" in ids
 
     def test_load_fleet_agents_with_mock(self, tmp_path):
@@ -231,8 +231,7 @@ class TestFleetLoading:
         count = r.register_service_agents()
         agents = r.list_agents()
         ids = [a["id"] for a in agents]
-        assert "overseer" in ids
-        assert "culina" in ids
+        assert "analytics-studio" in ids
         assert "vertex-orchestrator" in ids
         assert "openclaw" in ids
         assert "hermes" in ids
@@ -243,8 +242,8 @@ class TestFleetLoading:
         assert "backup" in ids
         assert "git-profiles" in ids
         assert "agents-cli" in ids
-        assert "dr-agent" not in ids  # carved out with the recovery product
-        assert count == 12
+        assert "ops-agent" not in ids  # carved out with the recovery product
+        assert count == 11
 
     def test_load_hub_agents_missing_file(self):
         r = A2ARouter()
@@ -269,33 +268,6 @@ class TestA2AMessage:
     def test_message_timestamp_auto(self):
         msg = A2AMessage(sender="a", recipient="b", content="test")
         assert msg.timestamp > 0
-
-
-# ---------------------------------------------------------------------------
-# Culina Manager
-# ---------------------------------------------------------------------------
-
-class TestCulinaManager:
-    def test_culina_status_not_running(self):
-        from vertex_orchestrator.culina_manager import CulinaProcess
-        cp = CulinaProcess()
-        assert cp.is_running() is False
-        health = cp.check_health()
-        assert health["reachable"] is False
-        assert "not running" in health["reason"]
-
-    def test_culina_start_missing_dir(self):
-        from vertex_orchestrator.culina_manager import CulinaProcess
-        cp = CulinaProcess(working_dir="/nonexistent/culina")
-        result = cp.start()
-        assert result["status"] == "error"
-        assert "not found" in result["error"]
-
-    def test_culina_singleton(self):
-        from vertex_orchestrator.culina_manager import get_culina
-        c1 = get_culina()
-        c2 = get_culina()
-        assert c1 is c2
 
 
 # ---------------------------------------------------------------------------
@@ -363,10 +335,10 @@ class TestHierarchicalRouting:
     def _build_test_hierarchy(self):
         """Build a small test hierarchy:
         vertex-orchestrator (L0)
-        ├── dr-agent (L1)
-        │   ├── fleet:seed_finder (L2)
+        ├── ops-agent (L1)
+        │   ├── fleet:document_finder (L2)
         │   └── fleet:researcher (L2)
-        ├── overseer (L1)
+        ├── analytics-studio (L1)
         │   └── fleet:gemini_analyst (L2)
         └── hermes (L1)
             └── cline (L2)
@@ -374,43 +346,43 @@ class TestHierarchicalRouting:
         r = A2ARouter()
         r.register_agent(Agent(id="vertex-orchestrator", name="Orchestrator",
                                agent_type="service", keywords=[], level=0))
-        r.register_agent(Agent(id="dr-agent", name="DR Agent", agent_type="hub",
+        r.register_agent(Agent(id="ops-agent", name="Ops Agent", agent_type="hub",
                                keywords=[], parent_id="vertex-orchestrator", level=1))
-        r.register_agent(Agent(id="overseer", name="Overseer", agent_type="service",
+        r.register_agent(Agent(id="analytics-studio", name="Analytics Studio", agent_type="service",
                                keywords=[], parent_id="vertex-orchestrator", level=1))
         r.register_agent(Agent(id="hermes", name="Hermes", agent_type="external",
                                keywords=[], parent_id="vertex-orchestrator", level=1))
-        r.register_agent(Agent(id="fleet:seed_finder", name="Seed Finder",
+        r.register_agent(Agent(id="fleet:document_finder", name="Document Finder",
                                agent_type="fleet", keywords=[],
-                               parent_id="dr-agent", level=2))
+                               parent_id="ops-agent", level=2))
         r.register_agent(Agent(id="fleet:researcher", name="Researcher",
                                agent_type="fleet", keywords=[],
-                               parent_id="dr-agent", level=2))
+                               parent_id="ops-agent", level=2))
         r.register_agent(Agent(id="fleet:gemini_analyst", name="Gemini Analyst",
                                agent_type="fleet", keywords=[],
-                               parent_id="overseer", level=2))
+                               parent_id="analytics-studio", level=2))
         r.register_agent(Agent(id="cline", name="Cline", agent_type="external",
                                keywords=[], parent_id="hermes", level=2))
         return r
 
     def test_get_children(self):
         r = self._build_test_hierarchy()
-        children = r.get_children("dr-agent")
+        children = r.get_children("ops-agent")
         ids = {c.id for c in children}
-        assert ids == {"fleet:seed_finder", "fleet:researcher"}
+        assert ids == {"fleet:document_finder", "fleet:researcher"}
 
     def test_get_descendants_recursive(self):
         r = self._build_test_hierarchy()
         descendants = r.get_descendants("vertex-orchestrator")
         ids = {d.id for d in descendants}
-        assert ids == {"dr-agent", "overseer", "hermes", "fleet:seed_finder",
+        assert ids == {"ops-agent", "analytics-studio", "hermes", "fleet:document_finder",
                        "fleet:researcher", "fleet:gemini_analyst", "cline"}
 
     def test_get_ancestors(self):
         r = self._build_test_hierarchy()
-        ancestors = r.get_ancestors("fleet:seed_finder")
+        ancestors = r.get_ancestors("fleet:document_finder")
         ids = [a.id for a in ancestors]
-        assert ids == ["dr-agent", "vertex-orchestrator"]
+        assert ids == ["ops-agent", "vertex-orchestrator"]
 
     def test_get_tree(self):
         r = self._build_test_hierarchy()
@@ -420,31 +392,31 @@ class TestHierarchicalRouting:
         root = tree["roots"][0]
         assert root["id"] == "vertex-orchestrator"
         assert root["level"] == 0
-        assert len(root["children"]) == 3  # dr-agent, overseer, hermes
+        assert len(root["children"]) == 3  # ops-agent, analytics-studio, hermes
 
     def test_delegate_parent_to_child(self):
         r = self._build_test_hierarchy()
-        result = r.delegate("dr-agent", "fleet:seed_finder", "scan for seeds")
+        result = r.delegate("ops-agent", "fleet:document_finder", "scan the archive")
         assert result["success"] is True
         assert result["action"] == "delegate"
         assert result["type"] == "direct"
-        assert result["agent_id"] == "fleet:seed_finder"
+        assert result["agent_id"] == "fleet:document_finder"
 
     def test_delegate_non_descendant_fails(self):
         r = self._build_test_hierarchy()
-        # dr-agent cannot delegate to fleet:gemini_analyst (under overseer)
-        result = r.delegate("dr-agent", "fleet:gemini_analyst", "do something")
+        # ops-agent cannot delegate to fleet:gemini_analyst (under analytics-studio)
+        result = r.delegate("ops-agent", "fleet:gemini_analyst", "do something")
         assert result["success"] is False
         assert "not a descendant" in result["error"]
 
     def test_report_child_to_parent(self):
         r = self._build_test_hierarchy()
-        result = r.report("fleet:seed_finder", "found 3 seeds")
+        result = r.report("fleet:document_finder", "found 3 items")
         assert result["success"] is True
         assert result["action"] == "report"
-        assert result["parent_id"] == "dr-agent"
+        assert result["parent_id"] == "ops-agent"
         assert result["type"] == "direct"
-        assert result["agent_id"] == "dr-agent"
+        assert result["agent_id"] == "ops-agent"
 
     def test_report_no_parent_fails(self):
         r = self._build_test_hierarchy()
@@ -465,16 +437,16 @@ class TestHierarchicalRouting:
 
     def test_escalate_no_grandparent_falls_back_to_report(self):
         r = self._build_test_hierarchy()
-        # dr-agent (L1) → vertex-orchestrator (L0, no parent)
-        # escalate from dr-agent should fall back to reporting to parent
-        result = r.escalate("dr-agent", "need help")
+        # ops-agent (L1) → vertex-orchestrator (L0, no parent)
+        # escalate from ops-agent should fall back to reporting to parent
+        result = r.escalate("ops-agent", "need help")
         assert result["success"] is True
         assert result["action"] == "report"
         assert result["parent_id"] == "vertex-orchestrator"
 
     def test_broadcast_down(self):
         r = self._build_test_hierarchy()
-        result = r.broadcast_down("dr-agent", "run full scan")
+        result = r.broadcast_down("ops-agent", "run full scan")
         assert result["success"] is True
         assert result["action"] == "broadcast_down"
         assert result["delivered_to"] == 2  # seed_finder + researcher
@@ -487,10 +459,10 @@ class TestHierarchicalRouting:
 
     def test_broadcast_up(self):
         r = self._build_test_hierarchy()
-        result = r.broadcast_up("fleet:seed_finder", "status report")
+        result = r.broadcast_up("fleet:document_finder", "status report")
         assert result["success"] is True
         assert result["action"] == "broadcast_up"
-        assert result["delivered_to"] == 2  # dr-agent + vertex-orchestrator
+        assert result["delivered_to"] == 2  # ops-agent + vertex-orchestrator
 
     def test_broadcast_up_no_ancestors(self):
         r = self._build_test_hierarchy()
@@ -506,9 +478,9 @@ class TestHierarchyAutoDetection:
         state_file = tmp_path / "state.json"
         state_data = {
             "agents": {
-                "dr-agent": {"status": "healthy"},
-                "dr-agent:local-recovery": {"status": "running"},
-                "dr-agent:cloud-failover": {"status": "standby"},
+                "ops-agent": {"status": "healthy"},
+                "ops-agent:local-recovery": {"status": "running"},
+                "ops-agent:cloud-failover": {"status": "standby"},
             }
         }
         state_file.write_text(json.dumps(state_data))
@@ -518,31 +490,31 @@ class TestHierarchyAutoDetection:
             r.load_hub_agents()
 
         # Parent agent
-        dr_agent = r.get_agent("dr-agent")
+        dr_agent = r.get_agent("ops-agent")
         assert dr_agent is not None
         assert dr_agent.level == 1
         assert dr_agent.parent_id is None or dr_agent.parent_id == "vertex-orchestrator"
 
-        # Children should have parent_id="dr-agent" and level=2
-        child1 = r.get_agent("dr-agent:local-recovery")
+        # Children should have parent_id="ops-agent" and level=2
+        child1 = r.get_agent("ops-agent:local-recovery")
         assert child1 is not None
-        assert child1.parent_id == "dr-agent"
+        assert child1.parent_id == "ops-agent"
         assert child1.level == 2
 
-        child2 = r.get_agent("dr-agent:cloud-failover")
+        child2 = r.get_agent("ops-agent:cloud-failover")
         assert child2 is not None
-        assert child2.parent_id == "dr-agent"
+        assert child2.parent_id == "ops-agent"
         assert child2.level == 2
 
     def test_fleet_agent_parent_assignment(self, tmp_path):
         config_file = tmp_path / "agents.json"
         config_data = {
             "agents": {
-                "seed_finder": {
+                "document_finder": {
                     "provider": "openrouter",
                     "model": "perplexity/sonar",
-                    "purpose": "Find seed phrases.",
-                    "script": "seed.py",
+                    "purpose": "Find documents.",
+                    "script": "finder.py",
                 },
                 "gemini_analyst": {
                     "provider": "google",
@@ -564,17 +536,17 @@ class TestHierarchyAutoDetection:
         with patch("vertex_orchestrator.a2a_router.FLEET_CONFIG_FILE", config_file):
             r.load_fleet_agents()
 
-        # seed_finder is no longer a built-in recovery specialist; fleet
+        # document_finder is not a built-in specialist; fleet
         # agents without a known role default to the orchestrator parent.
-        sf = r.get_agent("fleet:seed_finder")
+        sf = r.get_agent("fleet:document_finder")
         assert sf is not None
         assert sf.parent_id == "vertex-orchestrator"
         assert sf.level == 2
 
-        # gemini_analyst → overseer (analytics)
+        # gemini_analyst → analytics-studio (analytics)
         ga = r.get_agent("fleet:gemini_analyst")
         assert ga is not None
-        assert ga.parent_id == "overseer"
+        assert ga.parent_id == "analytics-studio"
         assert ga.level == 2
 
         # aider_debug → hermes (code tool)

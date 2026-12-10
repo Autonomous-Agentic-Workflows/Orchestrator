@@ -182,21 +182,6 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "culina_status",
-        "description": "Check if the Culina AI Studio Orchestrator service is running.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "culina_start",
-        "description": "Start the Culina AI Studio Orchestrator service (Node.js on port 3001).",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "culina_stop",
-        "description": "Stop the Culina AI Studio Orchestrator service.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
         "name": "agents_cli_version",
         "description": "Get the google-agents-cli version.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -358,12 +343,6 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _post("/a2a/delegate", args)
     elif name == "a2a_report":
         return _post("/a2a/report", args)
-    elif name == "culina_status":
-        return _get("/culina/status")
-    elif name == "culina_start":
-        return _post("/culina/start", {})
-    elif name == "culina_stop":
-        return _post("/culina/stop", {})
     elif name == "agents_cli_version":
         return _get("/agents-cli/version")
     elif name == "agents_cli_create":

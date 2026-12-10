@@ -39,10 +39,6 @@ Endpoints:
   GET  /agents-cli/playground — playground status
   POST /agents-cli/playground/start — start playground
   POST /agents-cli/playground/stop  — stop playground
-  GET  /culina/status   — culina-ai service status
-  POST /culina/start    — start culina-ai service
-  POST /culina/stop     — stop culina-ai service
-  POST /culina/proxy/*  — proxy to culina-ai API
 """
 from __future__ import annotations
 
@@ -424,14 +420,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             from vertex_orchestrator.a2a_router import get_router
             router = get_router()
             self._send_json(200, router.get_tree())
-        elif path == "/culina/status":
-            from vertex_orchestrator.culina_manager import get_culina
-            culina = get_culina()
-            self._send_json(200, {
-                "running": culina.is_running(),
-                "port": culina.port,
-                "health": culina.check_health() if culina.is_running() else None,
-            })
         elif path == "/agents-cli/version":
             from vertex_orchestrator.agents_cli_manager import get_agents_cli
             cli = get_agents_cli()
@@ -822,41 +810,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             result = router.broadcast_up(sender_id, content, keywords)
             self._send_json(200, result)
             _fire_webhooks("a2a.broadcast_up", result)
-            return
-
-        # Culina service routes don't need VertexAI config
-        if path == "/culina/start":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.culina_manager import get_culina
-            culina = get_culina()
-            result = culina.start()
-            self._send_json(200, result)
-            return
-
-        if path == "/culina/stop":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.culina_manager import get_culina
-            culina = get_culina()
-            result = culina.stop()
-            self._send_json(200, result)
-            return
-
-        if path.startswith("/culina/proxy/"):
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.culina_manager import get_culina
-            culina = get_culina()
-            if not culina.is_running():
-                self._send_json(503, {"success": False, "error": "culina not running — POST /culina/start first"})
-                return
-            culina_path = "/" + path[len("/culina/proxy/"):]
-            result = culina.proxy_request("POST", culina_path, body)
-            self._send_json(200, result)
             return
 
         # Agents CLI routes don't need VertexAI config
@@ -1634,7 +1587,7 @@ def run_server(host: str = "0.0.0.0", port: int = 8000) -> None:
     print(f"  Auth: {'ENABLED (ORCHESTRATOR_API_KEY set)' if os.environ.get('ORCHESTRATOR_API_KEY') else 'OPEN (no key set — local dev only)'}")
     print(f"  Fallback: {'ENABLED' if fallback_enabled else 'DISABLED'} (Ollama at 127.0.0.1:11434)")
     print(f"  File access: restricted to {os.environ.get('ORCHESTRATOR_ALLOWED_BASE', '<ConsolidatedDevelopment>')}")
-    print(f"  Endpoints: /health, /fallback/status, /execute, /batch, /providers, /telemetry/stream, /culina/*, /cline/execute, /webhooks/*, /a2a/*, /loops/*")
+    print(f"  Endpoints: /health, /fallback/status, /execute, /batch, /providers, /telemetry/stream, /cline/execute, /webhooks/*, /a2a/*, /loops/*")
     print(f"  Press Ctrl+C to stop")
     try:
         server.serve_forever()

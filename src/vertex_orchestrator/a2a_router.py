@@ -1,8 +1,7 @@
 """A2A routing harness — unified agent-to-agent message bus.
 
-Connects the Agent Hub (monitor agents), external agent fleets,
-vertex_orchestrator managed services (culina-ai), and external agents
-(Hermes, OpenClaw, Cline) via a keyword-routed message bus.
+Connects the Agent Hub (monitor agents), external agent fleets, and
+external agents (Hermes, OpenClaw, Cline) via a keyword-routed message bus.
 
 Architecture:
 
@@ -13,9 +12,9 @@ Architecture:
     │       │                  │                  │                │
     │  ┌────┴────┐     ┌───────┴───────┐  ┌──────┴──────┐          │
     │  │ Hub     │     │ "compliance"  │  │ hermes      │          │
-    │  │ Agents  │     │ "backup"      │  │ overseer    │          │
-    │  │ (10)    │     │ "scan"        │  │ culina      │          │
-    │  │ Fleet   │     │ "deploy"      │  │ openclaw    │          │
+    │  │ Agents  │     │ "backup"      │  │ openclaw    │          │
+    │  │ (10)    │     │ "scan"        │  │ cline       │          │
+    │  │ Fleet   │     │ "deploy"      │  │ backup      │          │
     │  │ (15+)   │     │ "cleanup"     │  │ cline       │          │
     │  └─────────┘     └───────────────┘  └─────────────┘          │
     │                                                              │
@@ -541,7 +540,7 @@ class A2ARouter:
         """Load agents from the external fleet config.
 
         Fleet agents are assigned to manager parents based on their role:
-        - Analysts (gemini_analyst, gdrive_analyst) → overseer
+        - Analysts (gemini_analyst, gdrive_analyst) → analytics-studio
         - Others → vertex-orchestrator
         """
         if not FLEET_CONFIG_FILE.exists():
@@ -568,7 +567,7 @@ class A2ARouter:
                 keywords = self._extract_keywords_from_purpose(purpose, agent_id)
                 # Assign parent based on role
                 if agent_id in analytics_specs:
-                    parent_id = "overseer"
+                    parent_id = "analytics-studio"
                     level = 2
                 elif agent_id in code_tools:
                     parent_id = "hermes"
@@ -596,11 +595,11 @@ class A2ARouter:
         return count
 
     def register_service_agents(self) -> int:
-        """Register managed service agents (overseer, culina, etc.).
+        """Register managed service agents (analytics-studio, etc.).
 
         Hierarchy:
           Level 0 (Supreme): vertex-orchestrator
-          Level 1 (Managers): overseer, culina, openclaw, hermes, ollama-router
+          Level 1 (Managers): analytics-studio, openclaw, hermes, ollama-router
           Level 2 (Workers): cline, gdpr-compliance
         """
         services = [
@@ -616,27 +615,14 @@ class A2ARouter:
                 level=0,  # Supreme
             ),
             Agent(
-                id="overseer",
-                name="Recovery Overseer (Spark Studio)",
+                id="analytics-studio",
+                name="Analytics Studio (MCP)",
                 agent_type="service",
                 keywords=["analytics", "spark", "workspace", "drive", "slides",
                           "gmail", "keep", "mcp", "notebook", "pipeline",
                           "data-explorer", "dag", "cluster"],
                 endpoint="http://localhost:3000/api/mcp",
-                capabilities=["mcp-jsonrpc", "google-workspace", "spark-engine"],
-                parent_id="vertex-orchestrator",
-                level=1,
-            ),
-            Agent(
-                id="culina",
-                name="Culina AI Studio Orchestrator",
-                agent_type="service",
-                keywords=["culina", "cooking", "recipe", "enterprise", "legacy",
-                          "recovery-jobs", "keep-notes", "workspace", "live-api",
-                          "veo", "video", "websocket"],
-                endpoint="http://localhost:3001/api",
-                capabilities=["gemini-ai", "websocket", "firebase", "postgresql",
-                              "google-workspace", "veo-video"],
+                capabilities=["mcp-jsonrpc", "google-workspace", "analytics"],
                 parent_id="vertex-orchestrator",
                 level=1,
             ),

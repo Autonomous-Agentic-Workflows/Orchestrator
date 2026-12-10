@@ -3,9 +3,8 @@
 ## What it is
 
 A Python backend exposing three agent frameworks over one REST API.
-Recovery-operation code (recovery integration, recovery-overseer
-sub-service) was carved out into a separate private codebase before
-publication — see RECOVERY-SPLIT-PLAN.md.
+Recovery-operation code was carved out into a separate private codebase
+before publication.
 
 | Task | Routed to | What it does |
 |------|-----------|-------------|
@@ -55,8 +54,8 @@ Model Context Protocol.
 }
 ```
 
-**Tools**: execute_task, batch_execute, culina_status, culina_start, culina_stop,
-fallback_status, health, webhook_*, a2a_*, agents_cli_*
+**Tools**: execute_task, batch_execute, fallback_status, health, webhook_*,
+a2a_*, agents_cli_*
 
 **3 MCP resources**: orchestrator://health, orchestrator://providers, orchestrator://fallback
 
