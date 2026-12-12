@@ -79,7 +79,7 @@ class TestServerExtensions(unittest.TestCase):
         self.assertEqual(fake.response_code, 200)
         self.assertTrue(fake.response_body["success"])
         self.assertIn("loop_1", fake.response_body["loops"])
-        self.assertEqual(fake.response_body["loops"]["loop_1"]["name"], "Recovery Scanning")
+        self.assertEqual(fake.response_body["loops"]["loop_1"]["name"], "Scheduled Scanning")
 
     def test_post_loops_trigger(self):
         fake = FakeHandler("POST", "/loops/trigger", {"loop_id": "loop_1", "dry_run": True})
@@ -89,6 +89,7 @@ class TestServerExtensions(unittest.TestCase):
         self.assertTrue(fake.response_body["triggered"])
         self.assertEqual(fake.response_body["mode"], "dry_run")
 
+    @patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "test-project"})
     @patch("google.genai.Client")
     def test_ai_generate_vertex_ai(self, mock_client_cls):
         mock_client = MagicMock()
@@ -107,6 +108,26 @@ class TestServerExtensions(unittest.TestCase):
         self.assertTrue(fake.response_body["success"])
         self.assertEqual(fake.response_body["provider"], "vertex_ai")
         self.assertEqual(fake.response_body["content"], "Vertex AI generated response")
+
+    @patch.dict(os.environ, {}, clear=False)
+    def test_ai_generate_vertex_requires_project_or_key(self):
+        # With no GEMINI/GOOGLE API key and no GOOGLE_CLOUD_PROJECT, the
+        # Vertex branch must refuse with 400 instead of falling back to a
+        # built-in project id (removed during the publication scrub).
+        env_backup = {k: os.environ.pop(k) for k in
+                      ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+                      if k in os.environ}
+        try:
+            fake = FakeHandler("POST", "/ai/generate", {
+                "prompt": "Summarize status",
+                "provider": "vertex_ai",
+                "model": "gemini-2.5-flash"
+            })
+            fake.do_POST()
+            self.assertEqual(fake.response_code, 400)
+            self.assertIn("GOOGLE_CLOUD_PROJECT", fake.response_body["error"])
+        finally:
+            os.environ.update(env_backup)
 
     def test_post_and_get_telemetry(self):
         fake_post = FakeHandler("POST", "/telemetry", {
@@ -137,11 +158,11 @@ class TestServerExtensions(unittest.TestCase):
         self.assertTrue(fake_stop.response_body["success"])
 
     def test_loops_trigger_by_name(self):
-        fake_trigger = FakeHandler("POST", "/loops/trigger/recovery_scanning?dry=1")
+        fake_trigger = FakeHandler("POST", "/loops/trigger/code_review?dry=1")
         fake_trigger.do_POST()
         self.assertEqual(fake_trigger.response_code, 200)
         self.assertTrue(fake_trigger.response_body["success"])
-        self.assertEqual(fake_trigger.response_body["loop_id"], "recovery_scanning")
+        self.assertEqual(fake_trigger.response_body["loop_id"], "code_review")
         self.assertEqual(fake_trigger.response_body["mode"], "dry_run")
 
 

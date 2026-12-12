@@ -137,12 +137,18 @@ class OllamaRunner:
                 "litellm is not installed. Install with: pip install litellm"
             ) from exc
 
+        # ``think`` is an Ollama-native toggle for models with thinking
+        # capability; forward it only when explicitly enabled so callers
+        # of other (non-thinking) models see no behavior change.
+        extra_kwargs = {"think": True} if self.config.think else {}
+
         response = litellm.completion(
             model=model_string,
             messages=messages,
             temperature=temperature,
             api_base=api_base,
             max_tokens=4096,
+            **extra_kwargs,
         )
         return response.choices[0].message.content
 

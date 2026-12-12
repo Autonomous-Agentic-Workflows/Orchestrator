@@ -54,7 +54,7 @@ jobs:
             - 11 agents in agent hub (all with real handlers)
             - 3-layer fallback (Hub → AGY → vertex_orchestrator → Ollama)
             - 14 MCP servers in Hermes (67 tools)
-            - BigQuery: 6 tables + 3 views in master-recovery-hub-2026
+            - BigQuery: 6 tables + 3 views in <GOOGLE_CLOUD_PROJECT>
             - 78 tests passing
           draft: false
           prerelease: false

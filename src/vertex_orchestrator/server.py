@@ -17,7 +17,6 @@ Endpoints:
   GET  /webhooks        — list registered webhook callbacks
   POST /webhooks/register   — register a callback URL for event notifications
   POST /webhooks/unregister — remove a registered callback URL
-  GET  /recovery/*      — recovery integration endpoints
   GET  /a2a/agents      — list all registered A2A agents
   GET  /a2a/messages    — recent A2A message log
   POST /a2a/route       — route a message by keyword(s)
@@ -40,14 +39,11 @@ Endpoints:
   GET  /agents-cli/playground — playground status
   POST /agents-cli/playground/start — start playground
   POST /agents-cli/playground/stop  — stop playground
-  GET  /culina/status   — culina-ai service status
-  POST /culina/start    — start culina-ai service
-  POST /culina/stop     — stop culina-ai service
-  POST /culina/proxy/*  — proxy to culina-ai API
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -61,19 +57,29 @@ from datetime import datetime, timezone
 from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-# Ensure parent directory and root /home/conor-ops are in sys.path for standalone script execution
 _src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _src_dir not in sys.path:
     sys.path.insert(0, _src_dir)
-for _extra_p in ("/home/conor-ops", "/home/conor-ops/lib"):
-    if os.path.exists(_extra_p) and _extra_p not in sys.path:
-        sys.path.append(_extra_p)
 
 
 from vertex_orchestrator.config import OllamaConfig, VertexAIConfig
+from vertex_orchestrator import paths as _paths
 from vertex_orchestrator.orchestrator import Orchestrator, TaskType
 from vertex_orchestrator.event_log import (
-    log_request, log_recovery, log_overseer, log_security,
+    log_request, log_security,
+)
+
+logger = logging.getLogger("vertex_orchestrator.server")
+
+# Phantom modules (see PHANTOM-MODULES.md): imported by a few routes but
+# not present in this checkout — they live on the original authoring
+# machine. Routes that need them degrade to a 503 answer instead of
+# crashing the server.
+PHANTOM_MODULES = (
+    "compute_waterfall",
+    "dcc_governance",
+    "autonomous_loops",
+    "agent_bus",
 )
 
 
@@ -249,6 +255,26 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _phantom_module_response(self, module_name: str, err: Exception) -> None:
+        """Answer 503 when a route needs a phantom module that is missing.
+
+        Phantom modules (see PHANTOM-MODULES.md) exist on the original
+        authoring machine but are not part of this checkout. The route's
+        own code path above is untouched; only the missing-import case
+        answers here so callers get a clear, actionable error instead of
+        a bare ``ModuleNotFoundError`` traceback at HTTP 500.
+        """
+        logger.warning(
+            "route unavailable: phantom module '%s' is not installed (%s) — see PHANTOM-MODULES.md",
+            module_name, err,
+        )
+        self._send_json(503, {
+            "success": False,
+            "error": f"Optional module '{module_name}' is not installed in this deployment.",
+            "module": module_name,
+            "hint": "See PHANTOM-MODULES.md in the repository root.",
+        })
+
     def _check_auth(self, query_params: dict | None = None) -> bool:
         """Check API key auth. Returns True if authorized or no key configured."""
         api_key = os.environ.get("ORCHESTRATOR_API_KEY", "")
@@ -352,7 +378,7 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     {
                         "name": "vertex_ai",
                         "models": ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-1.5-pro"],
-                        "project": os.environ.get("GOOGLE_CLOUD_PROJECT", "master-recovery-hub-2026"),
+                        "project": os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
                     },
                     {
                         "name": "openrouter",
@@ -371,21 +397,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     {"name": "aider", "task_type": "EDIT", "models": ["vertex_ai/gemini-2.5-pro"]},
                 ]
             })
-        elif path == "/overseer/status":
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            self._send_json(200, {
-                "running": overseer.is_running(),
-                "port": overseer.port,
-                "health": overseer.check_health() if overseer.is_running() else None,
-            })
-        elif path == "/overseer/mcp/info":
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            if not overseer.is_running():
-                self._send_json(503, {"success": False, "error": "overseer not running — POST /overseer/start first"})
-                return
-            self._send_json(200, overseer.get_mcp_info())
         elif path == "/webhooks":
             if not self._check_auth():
                 self._send_json(401, {"success": False, "error": "Unauthorized"})
@@ -396,16 +407,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     for url, cfg in _webhooks.items()
                 ]
             self._send_json(200, {"success": True, "webhooks": hooks})
-        elif path == "/recovery/targets":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            include_sensitive = query_params.get("include_sensitive", "false").lower() == "true"
-            ri = RecoveryIntegration(config=VertexAIConfig(project_id="recovery", location="us-central1"), recovery_repo_path=".")
-            result = ri.load_targets(include_sensitive=include_sensitive)
-            status = 200 if result.get("success") else 404
-            self._send_json(status, result)
         elif path == "/a2a/agents":
             from vertex_orchestrator.a2a_router import get_router
             router = get_router()
@@ -419,14 +420,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             from vertex_orchestrator.a2a_router import get_router
             router = get_router()
             self._send_json(200, router.get_tree())
-        elif path == "/culina/status":
-            from vertex_orchestrator.culina_manager import get_culina
-            culina = get_culina()
-            self._send_json(200, {
-                "running": culina.is_running(),
-                "port": culina.port,
-                "health": culina.check_health() if culina.is_running() else None,
-            })
         elif path == "/agents-cli/version":
             from vertex_orchestrator.agents_cli_manager import get_agents_cli
             cli = get_agents_cli()
@@ -441,6 +434,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 wf = get_compute_waterfall()
                 audit = wf.audit_waterfall()
                 self._send_json(200, {"success": True, **audit})
+            except ImportError as e:
+                self._phantom_module_response("compute_waterfall", e)
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
         elif path == "/waterfall/metrics":
@@ -448,6 +443,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 from compute_waterfall import get_compute_waterfall
                 wf = get_compute_waterfall()
                 self._send_json(200, {"success": True, "metrics": wf.get_metrics()})
+            except ImportError as e:
+                self._phantom_module_response("compute_waterfall", e)
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
         elif path == "/dcc/pending":
@@ -455,6 +452,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 from dcc_governance import get_dcc_governance
                 gov = get_dcc_governance()
                 self._send_json(200, {"success": True, "pending_requests": gov.gate.get_pending_requests()})
+            except ImportError as e:
+                self._phantom_module_response("dcc_governance", e)
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
         elif path == "/ai/live/config":
@@ -480,7 +479,7 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 "success": True,
                 "client": "HermesBridgeClient",
                 "server_version": "1.4.0",
-                "active_project": os.environ.get("GOOGLE_CLOUD_PROJECT", "master-recovery-hub-2026"),
+                "active_project": os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
                 "port": 8000,
                 "supported_runners": ["crewai", "autogen", "aider", "cline", "openrouter", "ollama", "vertex_ai"],
                 "a2a_bus_active": True,
@@ -507,14 +506,12 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     status_data = mgr.get_status()
                     loops_dict = dict(status_data.get("loops", {}))
                     alias_map = {
-                        "loop_1": "recovery_scanning",
                         "loop_2": "code_review",
                         "loop_3": "filesystem_monitoring",
                         "loop_4": "deployment_pipeline",
                         "loop_5": "research_knowledge_base"
                     }
                     name_map = {
-                        "loop_1": "Recovery Scanning",
                         "loop_2": "Code Review",
                         "loop_3": "Filesystem Monitoring",
                         "loop_4": "Deployment Pipeline",
@@ -528,13 +525,20 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     status_data["loops"] = loops_dict
                     self._send_json(200, {"success": True, **status_data})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    # autonomous_loops is a phantom module (see
+                    # PHANTOM-MODULES.md); the static catalog below is the
+                    # designed fallback for that case.
+                    logger.warning(
+                        "phantom module 'autonomous_loops' not installed (%s) — serving static loop catalog; see PHANTOM-MODULES.md",
+                        e,
+                    )
                 loops_info = {
-                    "loop_1": {"name": "Recovery Scanning", "interval": "15m", "status": "active"},
+                    "loop_1": {"name": "Scheduled Scanning", "interval": "15m", "status": "active"},
                     "loop_2": {"name": "Code Review", "interval": "30m", "status": "active"},
                     "loop_3": {"name": "Filesystem Monitoring", "interval": "1h", "status": "active"},
                     "loop_4": {"name": "Deployment Pipeline", "interval": "2h", "status": "active"},
                     "loop_5": {"name": "Research & Knowledge Base", "interval": "4h", "status": "active"},
-                    "recovery_scanning": {"name": "Recovery Scanning", "interval": "15m", "status": "active"},
                     "code_review": {"name": "Code Review", "interval": "30m", "status": "active"},
                     "filesystem_monitoring": {"name": "Filesystem Monitoring", "interval": "1h", "status": "active"},
                     "deployment_pipeline": {"name": "Deployment Pipeline", "interval": "2h", "status": "active"},
@@ -546,9 +550,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             limit = int(query_params.get("limit", 50))
             with _telemetry_lock:
                 recent = list(_telemetry_history[-limit:])
-            if not recent and os.path.exists("/home/conor-ops/logs/telemetry.jsonl"):
+            if not recent and _telemetry_log_file().exists():
                 try:
-                    with open("/home/conor-ops/logs/telemetry.jsonl", "r", encoding="utf-8") as f:
+                    with open(_telemetry_log_file(), "r", encoding="utf-8") as f:
                         lines = f.readlines()
                         recent = [json.loads(l) for l in lines[-limit:] if l.strip()]
                 except Exception:
@@ -808,41 +812,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             _fire_webhooks("a2a.broadcast_up", result)
             return
 
-        # Culina service routes don't need VertexAI config
-        if path == "/culina/start":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.culina_manager import get_culina
-            culina = get_culina()
-            result = culina.start()
-            self._send_json(200, result)
-            return
-
-        if path == "/culina/stop":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.culina_manager import get_culina
-            culina = get_culina()
-            result = culina.stop()
-            self._send_json(200, result)
-            return
-
-        if path.startswith("/culina/proxy/"):
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.culina_manager import get_culina
-            culina = get_culina()
-            if not culina.is_running():
-                self._send_json(503, {"success": False, "error": "culina not running — POST /culina/start first"})
-                return
-            culina_path = "/" + path[len("/culina/proxy/"):]
-            result = culina.proxy_request("POST", culina_path, body)
-            self._send_json(200, result)
-            return
-
         # Agents CLI routes don't need VertexAI config
         if path == "/agents-cli/version":
             from vertex_orchestrator.agents_cli_manager import get_agents_cli
@@ -987,6 +956,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 decision = wf.route(task)
                 self._send_json(200, {"success": True, "routing": decision.to_dict()})
                 return
+            except ImportError as e:
+                self._phantom_module_response("compute_waterfall", e)
+                return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
                 return
@@ -1017,6 +989,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"success": outcome.success, "outcome": outcome.to_dict()})
                 _fire_webhooks("waterfall.execute", outcome.to_dict())
                 return
+            except ImportError as e:
+                self._phantom_module_response("compute_waterfall", e)
+                return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
                 return
@@ -1041,6 +1016,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = gov.validate_delegation(parent_ctx, child_ctx)
                 self._send_json(200, {"success": True, "validation": res.to_dict()})
                 return
+            except ImportError as e:
+                self._phantom_module_response("dcc_governance", e)
+                return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
                 return
@@ -1064,6 +1042,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 self._send_json(status, {"success": ok, "token_or_error": token_or_err, "request_id": req_id})
                 _fire_webhooks("dcc.approved", {"request_id": req_id, "approver": approver})
                 return
+            except ImportError as e:
+                self._phantom_module_response("dcc_governance", e)
+                return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
                 return
@@ -1085,6 +1066,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 status = 200 if ok else 400
                 self._send_json(status, {"success": ok, "message": msg, "request_id": req_id})
                 _fire_webhooks("dcc.rejected", {"request_id": req_id, "approver": approver, "reason": reason})
+                return
+            except ImportError as e:
+                self._phantom_module_response("dcc_governance", e)
                 return
             except Exception as e:
                 self._send_json(500, {"success": False, "error": str(e)})
@@ -1141,7 +1125,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             if provider == "openrouter":
                 api_key = os.environ.get("OPENROUTER_API_KEY", "")
                 if not api_key:
-                    for env_path in ["/home/conor-ops/.env", os.path.expanduser("~/.env"), ".env"]:
+                    for env_path in [str(_paths.user_home() / ".env"),
+                                 os.path.expanduser("~/.env"), ".env"]:
                         if os.path.exists(env_path):
                             with open(env_path, "r") as ef:
                                 for line in ef:
@@ -1267,8 +1252,15 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                     from google.genai import types
 
                     gemini_api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-                    project_id = os.environ.get("GOOGLE_CLOUD_PROJECT", "master-recovery-hub-2026")
+                    project_id = os.environ.get("GOOGLE_CLOUD_PROJECT", "")
                     location = os.environ.get("VERTEXAI_LOCATION", "us-central1")
+
+                    if not gemini_api_key and not project_id:
+                        self._send_json(400, {
+                            "success": False,
+                            "error": "Vertex AI needs GEMINI_API_KEY/GOOGLE_API_KEY or GOOGLE_CLOUD_PROJECT (required env var; no fallback project)",
+                        })
+                        return
 
                     if gemini_api_key:
                         client = genai.Client(api_key=gemini_api_key)
@@ -1324,7 +1316,7 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 "client_id": client_id,
                 "session_token": f"devgate-{os.urandom(8).hex()}",
                 "server_version": "1.4.0",
-                "active_project": os.environ.get("GOOGLE_CLOUD_PROJECT", "master-recovery-hub-2026"),
+                "active_project": os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
             })
             return
 
@@ -1337,8 +1329,9 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 if len(_telemetry_history) > 500:
                     _telemetry_history.pop(0)
             try:
-                os.makedirs("/home/conor-ops/logs", exist_ok=True)
-                with open("/home/conor-ops/logs/telemetry.jsonl", "a", encoding="utf-8") as f:
+                log_file = _paths.telemetry_log_file()
+                log_file.parent.mkdir(parents=True, exist_ok=True)
+                with open(log_file, "a", encoding="utf-8") as f:
                     f.write(json.dumps(body, default=str) + "\n")
             except Exception:
                 pass
@@ -1355,7 +1348,7 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             elif path.startswith("/loops/") and path.endswith("/run"):
                 target_loop = path[len("/loops/"): -len("/run")].strip("/")
             else:
-                target_loop = body.get("loop_id", body.get("loop", "recovery_scanning"))
+                target_loop = body.get("loop_id", body.get("loop", "loop_1"))
             dry_run = body.get("dry_run", query_params.get("dry", "1") in ("1", "true", "True"))
             exec_res = None
             try:
@@ -1363,6 +1356,11 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 mgr = autonomous_loops.get_loop_manager()
                 exec_res = mgr.trigger_loop(target_loop, dry_run=dry_run)
             except Exception as err:
+                if isinstance(err, ImportError):
+                    logger.warning(
+                        "phantom module 'autonomous_loops' not installed (%s) — reporting loop as triggered_async; see PHANTOM-MODULES.md",
+                        err,
+                    )
                 exec_res = {"status": "triggered_async", "note": str(err)}
 
             self._send_json(200, {
@@ -1387,6 +1385,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = mgr.start_loop(target_loop)
                 self._send_json(200, {"success": True, **res})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    logger.warning("phantom module 'autonomous_loops' not installed (%s) — see PHANTOM-MODULES.md", e)
                 self._send_json(200, {"success": True, "status": "started", "loop": target_loop, "note": str(e)})
             return
 
@@ -1401,6 +1401,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = mgr.stop_loop(target_loop)
                 self._send_json(200, {"success": True, **res})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    logger.warning("phantom module 'autonomous_loops' not installed (%s) — see PHANTOM-MODULES.md", e)
                 self._send_json(200, {"success": True, "status": "stopped", "loop": target_loop, "note": str(e)})
             return
 
@@ -1414,6 +1416,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = mgr.start_all()
                 self._send_json(200, {"success": True, **res})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    logger.warning("phantom module 'autonomous_loops' not installed (%s) — see PHANTOM-MODULES.md", e)
                 self._send_json(200, {"success": True, "status": "started_all", "note": str(e)})
             return
 
@@ -1427,6 +1431,8 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 res = mgr.stop_all()
                 self._send_json(200, {"success": True, **res})
             except Exception as e:
+                if isinstance(e, ImportError):
+                    logger.warning("phantom module 'autonomous_loops' not installed (%s) — see PHANTOM-MODULES.md", e)
                 self._send_json(200, {"success": True, "status": "stopped_all", "note": str(e)})
             return
 
@@ -1479,20 +1485,15 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             if "system_message" in body:
                 kwargs["system_message"] = body["system_message"]
             if "file_path" in body:
-                # Security: restrict file_path to ConsolidatedDevelopment only
+                # Security: restrict file_path to the allowed base
+                # (ORCHESTRATOR_ALLOWED_BASE, else the first development
+                # base — resolved by paths.py)
                 file_path = body["file_path"]
-                allowed_base = os.environ.get("ORCHESTRATOR_ALLOWED_BASE", "")
-                if not allowed_base:
-                    # Default to ConsolidatedDevelopment
-                    home = os.environ.get("USERPROFILE", os.environ.get("HOME", ""))
-                    allowed_base = os.path.join(home, "OneDrive", "ConsolidatedDevelopment")
-                # Normalize both paths for comparison
-                norm_file = os.path.normpath(os.path.abspath(file_path))
-                norm_base = os.path.normpath(os.path.abspath(allowed_base))
-                if not norm_file.startswith(norm_base):
+                allowed_base = _paths.allowed_base()
+                if not _paths.is_within(allowed_base, file_path):
                     self._send_json(403, {
                         "success": False,
-                        "error": f"file_path must be within {norm_base}"
+                        "error": f"file_path must be within {allowed_base}"
                     })
                     return
                 kwargs["file_path"] = file_path
@@ -1532,99 +1533,6 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 ],
             })
 
-        elif path == "/recovery/status":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            home = os.environ.get("USERPROFILE", os.environ.get("HOME", ""))
-            # Try MasterRecovery3 first, then MasterRecovery2 in FoundRepos
-            mr3 = os.path.join(home, "OneDrive", "ConsolidatedDevelopment", "MasterRecovery3")
-            mr2 = os.path.join(home, "Documents", "JayLang085MR4", "OneDrive", "ConsolidatedDevelopment", "FoundRepos", "MasterRecovery2")
-            recovery_repo = mr3 if os.path.exists(mr3) else mr2
-            ri = RecoveryIntegration(config=config, recovery_repo_path=recovery_repo)
-            report = ri.full_status_report()
-            self._send_json(200, {"success": True, "report": report})
-
-        elif path == "/recovery/analyze-seeds":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            home = os.environ.get("USERPROFILE", os.environ.get("HOME", ""))
-            # Try MasterRecovery3 first, then MasterRecovery2 in FoundRepos
-            mr3 = os.path.join(home, "OneDrive", "ConsolidatedDevelopment", "MasterRecovery3")
-            mr2 = os.path.join(home, "Documents", "JayLang085MR4", "OneDrive", "ConsolidatedDevelopment", "FoundRepos", "MasterRecovery2")
-            recovery_repo = mr3 if os.path.exists(mr3) else mr2
-            ri = RecoveryIntegration(config=config, recovery_repo_path=recovery_repo)
-            seed_info = body.get("seed_info", {})
-            result = ri.analyze_seed_paths(seed_info)
-            self._send_json(200, result)
-
-        elif path == "/recovery/passphrases":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            ri = RecoveryIntegration(config=config, recovery_repo_path=".")
-            base_passphrases = body.get("passphrases", [])
-            result = ri.generate_passphrase_variants(base_passphrases)
-            self._send_json(200, result)
-
-        elif path == "/overseer/start":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            result = overseer.start()
-            self._send_json(200, result)
-
-        elif path == "/overseer/stop":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            result = overseer.stop()
-            self._send_json(200, result)
-
-        elif path == "/overseer/mcp":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            if not overseer.is_running():
-                self._send_json(503, {"success": False, "error": "overseer not running — POST /overseer/start first"})
-                return
-            result = overseer.proxy_mcp(body)
-            self._send_json(200, result)
-
-        elif path.startswith("/overseer/proxy/"):
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.overseer_manager import get_overseer
-            overseer = get_overseer()
-            if not overseer.is_running():
-                self._send_json(503, {"success": False, "error": "overseer not running — POST /overseer/start first"})
-                return
-            # Strip /overseer/proxy prefix and forward to recovery-overseer
-            overseer_path = "/" + path[len("/overseer/proxy/"):]
-            result = overseer.proxy_request("POST", overseer_path, body)
-            self._send_json(200, result)
-
-        elif path == "/recovery/analyze-log":
-            if not self._check_auth():
-                self._send_json(401, {"success": False, "error": "Unauthorized"})
-                return
-            from vertex_orchestrator.recovery import RecoveryIntegration
-            ri = RecoveryIntegration(config=config, recovery_repo_path=".")
-            log_path = body.get("log_path", "")
-            result = ri.analyze_scanner_log(log_path)
-            self._send_json(200, result)
-
         elif path == "/cline/execute":
             if not self._check_auth():
                 self._send_json(401, {"success": False, "error": "Unauthorized"})
@@ -1653,8 +1561,25 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "not found"})
 
 
+def validate_startup_environment() -> None:
+    """Fail fast when required environment configuration is missing.
+
+    ``GOOGLE_CLOUD_PROJECT`` carries no built-in default: each deployment
+    must set the GCP project id explicitly. Call this before binding the
+    server so misconfiguration surfaces at startup instead of on the first
+    Vertex AI call.
+    """
+    if not os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip():
+        raise RuntimeError(
+            "GOOGLE_CLOUD_PROJECT is required. Set it to the GCP project id "
+            "used for Vertex AI before starting the server (there is no "
+            "built-in fallback project)."
+        )
+
+
 def run_server(host: str = "0.0.0.0", port: int = 8000) -> None:
     """Start the orchestrator REST API server."""
+    validate_startup_environment()
     server = ThreadingHTTPServer((host, port), OrchestratorHandler)
     fallback_enabled = os.environ.get("ORCHESTRATOR_FALLBACK", "true").lower() in ("true", "1", "yes")
     print(f"Vertex Orchestrator backend running on http://{host}:{port}")
@@ -1662,7 +1587,7 @@ def run_server(host: str = "0.0.0.0", port: int = 8000) -> None:
     print(f"  Auth: {'ENABLED (ORCHESTRATOR_API_KEY set)' if os.environ.get('ORCHESTRATOR_API_KEY') else 'OPEN (no key set — local dev only)'}")
     print(f"  Fallback: {'ENABLED' if fallback_enabled else 'DISABLED'} (Ollama at 127.0.0.1:11434)")
     print(f"  File access: restricted to {os.environ.get('ORCHESTRATOR_ALLOWED_BASE', '<ConsolidatedDevelopment>')}")
-    print(f"  Endpoints: /health, /fallback/status, /execute, /batch, /providers, /telemetry/stream, /recovery/*, /overseer/*, /culina/*, /cline/execute, /webhooks/*, /a2a/*")
+    print(f"  Endpoints: /health, /fallback/status, /execute, /batch, /providers, /telemetry/stream, /cline/execute, /webhooks/*, /a2a/*, /loops/*")
     print(f"  Press Ctrl+C to stop")
     try:
         server.serve_forever()

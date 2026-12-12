@@ -2,6 +2,21 @@
 import pytest
 from vertex_orchestrator.config import OllamaConfig, VertexAIConfig
 
+_OLLAMA_ENV_VARS = (
+    "OLLAMA_HOST",
+    "OLLAMA_MODEL_ANALYSIS",
+    "OLLAMA_MODEL_CONVERSATION",
+    "OLLAMA_MODEL_EDIT",
+    "OLLAMA_THINK",
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_ollama_env(monkeypatch):
+    """Keep these tests hermetic: strip any machine-local OLLAMA_* env."""
+    for name in _OLLAMA_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
 
 class TestOllamaConfigCreation:
     """OllamaConfig creation, defaults, and validation."""
@@ -117,3 +132,63 @@ class TestVertexAIConfigFallbackFlag:
             project_id="p", location="us-central1", fallback_enabled=False
         )
         assert cfg.fallback_enabled is False
+
+
+class TestOllamaConfigEnvOverrides:
+    """OLLAMA_* env vars should override host, model mapping, and think flag.
+
+    These are read at construction time (dataclass default factories), so a
+    plain ``OllamaConfig()``, ``from_vertex_config()``, and every downstream
+    consumer (orchestrator fallback, server ``/fallback/status``) all honor
+    the same overrides.
+    """
+
+    def test_ollama_host_overrides_endpoint(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_HOST", "10.0.0.5:11434")
+        cfg = OllamaConfig()
+        assert cfg.endpoint == "10.0.0.5:11434"
+        assert cfg.api_base == "http://10.0.0.5:11434"
+
+    def test_model_env_vars_override_mapping_slots(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_MODEL_ANALYSIS", "gemma4-agentic")
+        monkeypatch.setenv("OLLAMA_MODEL_CONVERSATION", "qwen35-fast")
+        monkeypatch.setenv("OLLAMA_MODEL_EDIT", "qwen35-fast")
+        cfg = OllamaConfig()
+        assert cfg.model_mapping == {
+            "analysis": "gemma4-agentic",
+            "conversation": "qwen35-fast",
+            "edit": "qwen35-fast",
+        }
+
+    def test_partial_env_override_keeps_other_defaults(self, monkeypatch):
+        """Slots without an env var keep the documented gemma4 defaults."""
+        monkeypatch.setenv("OLLAMA_MODEL_ANALYSIS", "gemma4-agentic")
+        cfg = OllamaConfig()
+        assert cfg.model_mapping["analysis"] == "gemma4-agentic"
+        assert cfg.model_mapping["conversation"] == "gemma4:26b"
+        assert cfg.model_mapping["edit"] == "gemma4:26b"
+
+    def test_think_env_var_true(self, monkeypatch):
+        for value in ("1", "true", "YES", "on"):
+            monkeypatch.setenv("OLLAMA_THINK", value)
+            assert OllamaConfig().think is True
+
+    def test_think_env_var_false_or_unset(self, monkeypatch):
+        assert OllamaConfig().think is False
+        for value in ("0", "false", "no", "off", ""):
+            monkeypatch.setenv("OLLAMA_THINK", value)
+            assert OllamaConfig().think is False
+
+    def test_from_vertex_config_honors_env_overrides(self, monkeypatch):
+        """The orchestrator's fallback builder must see the same overrides."""
+        monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1:11434")
+        monkeypatch.setenv("OLLAMA_MODEL_ANALYSIS", "gemma4-agentic")
+        vertex = VertexAIConfig(project_id="p", location="us-central1")
+        ollama = OllamaConfig.from_vertex_config(vertex)
+        assert ollama.endpoint == "127.0.0.1:11434"
+        assert ollama.model_mapping["analysis"] == "gemma4-agentic"
+
+    def test_explicit_mapping_beats_env(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_MODEL_ANALYSIS", "gemma4-agentic")
+        cfg = OllamaConfig(model_mapping={"analysis": "gemma4:31b"})
+        assert cfg.model_mapping["analysis"] == "gemma4:31b"

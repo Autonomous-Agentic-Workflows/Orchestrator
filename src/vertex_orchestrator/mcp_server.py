@@ -1,8 +1,8 @@
 """MCP server — exposes vertex_orchestrator endpoints via JSON-RPC 2.0 over stdio.
 
 This module lets MCP-compatible clients (Claude, Cline, Hermes) call
-the orchestrator's recovery analysis, task execution, and overseer
-management tools through the standard Model Context Protocol.
+the orchestrator's task execution and service management tools through
+the standard Model Context Protocol.
 
 Run standalone:
     python -m vertex_orchestrator.mcp_server
@@ -68,69 +68,6 @@ TOOLS: list[dict[str, Any]] = [
             },
             "required": ["tasks"],
         },
-    },
-    {
-        "name": "recovery_status",
-        "description": "Get full recovery operation status: config validation, scanner log analysis, seed path coverage.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "recovery_targets",
-        "description": "List all crypto recovery targets from ALL_TARGETS.txt. Returns 45 addresses (BTC, LTC, DOGE, PPC, SOL) with coin detection. Seeds/WIFs/YPRV redacted by default.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "include_sensitive": {"type": "boolean", "description": "Include seeds/WIFs/YPRV (default: false, use only in trusted contexts)"},
-            },
-        },
-    },
-    {
-        "name": "recovery_analyze_seeds",
-        "description": "AI analysis of seed derivation paths — suggests missed BIP paths, change address chains, and Electrum legacy routes.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "seed_info": {"type": "object", "description": "Seed metadata (sanitized — no raw seeds)"},
-            },
-            "required": ["seed_info"],
-        },
-    },
-    {
-        "name": "recovery_passphrases",
-        "description": "Generate passphrase variations for brute-force recovery.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "passphrases": {"type": "array", "items": {"type": "string"}, "description": "Base passphrases to generate variants from"},
-            },
-            "required": ["passphrases"],
-        },
-    },
-    {
-        "name": "recovery_analyze_log",
-        "description": "Parse scanner logs for patterns, hits, errors, and missed addresses.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "log_path": {"type": "string", "description": "Path to scanner log file"},
-            },
-            "required": ["log_path"],
-        },
-    },
-    {
-        "name": "overseer_status",
-        "description": "Check if recovery-overseer Node.js service is running and healthy.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "overseer_start",
-        "description": "Start the recovery-overseer Node.js sub-service (Express + MCP + Google Workspace tools).",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "overseer_stop",
-        "description": "Stop the recovery-overseer sub-service.",
-        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "fallback_status",
@@ -243,21 +180,6 @@ TOOLS: list[dict[str, Any]] = [
             },
             "required": ["sender", "content"],
         },
-    },
-    {
-        "name": "culina_status",
-        "description": "Check if the Culina AI Studio Orchestrator service is running.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "culina_start",
-        "description": "Start the Culina AI Studio Orchestrator service (Node.js on port 3001).",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "culina_stop",
-        "description": "Stop the Culina AI Studio Orchestrator service.",
-        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "agents_cli_version",
@@ -400,23 +322,6 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _post("/execute", args)
     elif name == "batch_execute":
         return _post("/batch", args)
-    elif name == "recovery_status":
-        return _post("/recovery/status", {**args, "project_id": os.environ.get("GOOGLE_CLOUD_PROJECT", "")})
-    elif name == "recovery_targets":
-        qs = "?include_sensitive=true" if args.get("include_sensitive") else ""
-        return _get(f"/recovery/targets{qs}")
-    elif name == "recovery_analyze_seeds":
-        return _post("/recovery/analyze-seeds", {**args, "project_id": os.environ.get("GOOGLE_CLOUD_PROJECT", "")})
-    elif name == "recovery_passphrases":
-        return _post("/recovery/passphrases", {**args, "project_id": os.environ.get("GOOGLE_CLOUD_PROJECT", "")})
-    elif name == "recovery_analyze_log":
-        return _post("/recovery/analyze-log", {**args, "project_id": os.environ.get("GOOGLE_CLOUD_PROJECT", "")})
-    elif name == "overseer_status":
-        return _get("/overseer/status")
-    elif name == "overseer_start":
-        return _post("/overseer/start", {})
-    elif name == "overseer_stop":
-        return _post("/overseer/stop", {})
     elif name == "webhook_register":
         return _post("/webhooks/register", args)
     elif name == "webhook_unregister":
@@ -438,12 +343,6 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _post("/a2a/delegate", args)
     elif name == "a2a_report":
         return _post("/a2a/report", args)
-    elif name == "culina_status":
-        return _get("/culina/status")
-    elif name == "culina_start":
-        return _post("/culina/start", {})
-    elif name == "culina_stop":
-        return _post("/culina/stop", {})
     elif name == "agents_cli_version":
         return _get("/agents-cli/version")
     elif name == "agents_cli_create":

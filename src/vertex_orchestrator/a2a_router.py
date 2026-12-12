@@ -1,9 +1,7 @@
 """A2A routing harness — unified agent-to-agent message bus.
 
-Connects the Agent Hub (10 monitor agents), MasterRecoveryAgents fleet,
-vertex_orchestrator managed services (recovery-overseer, culina-ai),
-and external agents (Hermes, OpenClaw, Cline) via a keyword-routed
-message bus.
+Connects the Agent Hub (monitor agents), external agent fleets, and
+external agents (Hermes, OpenClaw, Cline) via a keyword-routed message bus.
 
 Architecture:
 
@@ -13,11 +11,10 @@ Architecture:
     │  Agent Registry ──► Keyword Index ──► Route Table            │
     │       │                  │                  │                │
     │  ┌────┴────┐     ┌───────┴───────┐  ┌──────┴──────┐          │
-    │  │ Hub     │     │ "recovery"    │  │ dr-agent    │          │
-    │  │ Agents  │     │ "compliance"  │  │ hermes      │          │
-    │  │ (10)    │     │ "backup"      │  │ overseer    │          │
-    │  │         │     │ "scan"        │  │ culina      │          │
-    │  │ Fleet   │     │ "deploy"      │  │ openclaw    │          │
+    │  │ Hub     │     │ "compliance"  │  │ hermes      │          │
+    │  │ Agents  │     │ "backup"      │  │ openclaw    │          │
+    │  │ (10)    │     │ "scan"        │  │ cline       │          │
+    │  │ Fleet   │     │ "deploy"      │  │ backup      │          │
     │  │ (15+)   │     │ "cleanup"     │  │ cline       │          │
     │  └─────────┘     └───────────────┘  └─────────────┘          │
     │                                                              │
@@ -37,16 +34,32 @@ from typing import Any, Optional
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
+from vertex_orchestrator import paths
+
 logger = logging.getLogger(__name__)
 
-# Agent hub state file (shared with agent-hub-monitor.py)
+# Agent hub state file (shared with agent-hub-monitor.py). Defaults to the
+# user's home directory; overridable per deployment via AGENT_HUB_STATE.
+def _default_hub_state_file() -> Path:
+    return paths.user_home() / ".agent-hub-state.json"
+
+
 HUB_STATE_FILE = Path(
-    os.environ.get("AGENT_HUB_STATE", "/home/conor-ops/.agent-hub-state.json")
+    os.environ.get("AGENT_HUB_STATE", "") or _default_hub_state_file()
 )
 
-# MasterRecoveryAgents fleet config
+# External fleet config. Defaults to scanning the development bases for a
+# sibling fleet repo; overridable via FLEET_CONFIG.
+def _default_fleet_config_file() -> Path:
+    for base in paths.development_bases():
+        candidate = base / "MasterRecoveryAgents" / "config" / "agents.json"
+        if candidate.is_file():
+            return candidate
+    return paths.user_home() / "MasterRecoveryAgents" / "config" / "agents.json"
+
+
 FLEET_CONFIG_FILE = Path(
-    os.environ.get("FLEET_CONFIG", "/home/conor-ops/MasterRecoveryAgents/config/agents.json")
+    os.environ.get("FLEET_CONFIG", "") or _default_fleet_config_file()
 )
 
 
@@ -488,7 +501,7 @@ class A2ARouter:
     def load_hub_agents(self) -> int:
         """Load agents from the agent-hub-state.json file.
 
-        Agents with ':' in their id (e.g. 'dr-agent:local-recovery') are
+        Agents with ':' in their id (e.g. 'hermes:subagent') are
         automatically assigned a parent based on the prefix.
         """
         if not HUB_STATE_FILE.exists():
@@ -524,11 +537,10 @@ class A2ARouter:
         return count
 
     def load_fleet_agents(self) -> int:
-        """Load agents from the MasterRecoveryAgents config.
+        """Load agents from the external fleet config.
 
         Fleet agents are assigned to manager parents based on their role:
-        - Recovery specialists (seed_finder, researcher, etc.) → dr-agent
-        - Analysts (gemini_analyst, gdrive_analyst) → overseer
+        - Analysts (gemini_analyst, gdrive_analyst) → analytics-studio
         - Others → vertex-orchestrator
         """
         if not FLEET_CONFIG_FILE.exists():
@@ -536,12 +548,6 @@ class A2ARouter:
             return 0
 
         # Map fleet agents to parent managers by keyword
-        recovery_specs = {
-            "seed_finder", "passphrase_mutator", "researcher",
-            "electrum_expert", "trezor_expert", "blockchain_monitor",
-            "log_analyzer", "bitlocker_explorer", "bitlocker_context",
-            "vertex_recovery", "claude_reasoner",
-        }
         analytics_specs = {
             "project_manager", "worker_agent", "gemini_analyst",
             "gdrive_analyst", "message_broker", "communication_daemon",
@@ -560,11 +566,8 @@ class A2ARouter:
                 model = agent_data.get("model", "")
                 keywords = self._extract_keywords_from_purpose(purpose, agent_id)
                 # Assign parent based on role
-                if agent_id in recovery_specs:
-                    parent_id = "dr-agent"
-                    level = 2
-                elif agent_id in analytics_specs:
-                    parent_id = "overseer"
+                if agent_id in analytics_specs:
+                    parent_id = "analytics-studio"
                     level = 2
                 elif agent_id in code_tools:
                     parent_id = "hermes"
@@ -592,11 +595,11 @@ class A2ARouter:
         return count
 
     def register_service_agents(self) -> int:
-        """Register managed service agents (overseer, culina, etc.).
+        """Register managed service agents (analytics-studio, etc.).
 
         Hierarchy:
           Level 0 (Supreme): vertex-orchestrator
-          Level 1 (Managers): dr-agent, overseer, culina, openclaw, hermes, ollama-router
+          Level 1 (Managers): analytics-studio, openclaw, hermes, ollama-router
           Level 2 (Workers): cline, gdpr-compliance
         """
         services = [
@@ -612,38 +615,14 @@ class A2ARouter:
                 level=0,  # Supreme
             ),
             Agent(
-                id="dr-agent",
-                name="DR Agent",
-                agent_type="hub",
-                keywords=["dr", "disaster-recovery", "cloud-run", "health",
-                          "alert", "monitor", "security"],
-                endpoint=None,
-                capabilities=["cloud-run-monitoring", "health-checks"],
-                parent_id="vertex-orchestrator",
-                level=1,
-            ),
-            Agent(
-                id="overseer",
-                name="Recovery Overseer (Spark Studio)",
+                id="analytics-studio",
+                name="Analytics Studio (MCP)",
                 agent_type="service",
                 keywords=["analytics", "spark", "workspace", "drive", "slides",
                           "gmail", "keep", "mcp", "notebook", "pipeline",
                           "data-explorer", "dag", "cluster"],
                 endpoint="http://localhost:3000/api/mcp",
-                capabilities=["mcp-jsonrpc", "google-workspace", "spark-engine"],
-                parent_id="vertex-orchestrator",
-                level=1,
-            ),
-            Agent(
-                id="culina",
-                name="Culina AI Studio Orchestrator",
-                agent_type="service",
-                keywords=["culina", "cooking", "recipe", "enterprise", "legacy",
-                          "recovery-jobs", "keep-notes", "workspace", "live-api",
-                          "veo", "video", "websocket"],
-                endpoint="http://localhost:3001/api",
-                capabilities=["gemini-ai", "websocket", "firebase", "postgresql",
-                              "google-workspace", "veo-video"],
+                capabilities=["mcp-jsonrpc", "google-workspace", "analytics"],
                 parent_id="vertex-orchestrator",
                 level=1,
             ),
@@ -746,8 +725,6 @@ class A2ARouter:
     def _infer_keywords(agent_id: str) -> list[str]:
         """Infer routing keywords from an agent id."""
         kw_map = {
-            "dr-agent": ["dr", "disaster-recovery", "cloud-run", "health",
-                         "alert", "monitor", "security"],
             "compliance-legal": ["compliance", "legal", "audit", "gdpr",
                                  "policy", "regulation"],
             "gdpr-compliance": ["gdpr", "privacy", "data-protection", "consent"],

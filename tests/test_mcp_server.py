@@ -9,11 +9,14 @@ from vertex_orchestrator.mcp_server import TOOLS, RESOURCES, _handle, dispatch_t
 def test_tools_list_has_expected_tools():
     tool_names = [t["name"] for t in TOOLS]
     assert "execute_task" in tool_names
-    assert "recovery_status" in tool_names
-    assert "recovery_targets" in tool_names
-    assert "overseer_status" in tool_names
+    assert "batch_execute" in tool_names
     assert "fallback_status" in tool_names
     assert "health" in tool_names
+    # Recovery/overseer tools were carved out of the codebase and must not
+    # reappear here (guarded by these assertions).
+    assert "recovery_status" not in tool_names
+    assert "recovery_targets" not in tool_names
+    assert "overseer_status" not in tool_names
     assert len(TOOLS) >= 10
 
 

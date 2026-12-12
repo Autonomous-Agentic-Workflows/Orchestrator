@@ -78,23 +78,6 @@ def log_request(method: str, path: str, status: int, duration_ms: float) -> None
     )
 
 
-def log_recovery(action: str, success: bool, details: str = "") -> None:
-    """Convenience: log a recovery operation."""
-    log_event(
-        "recovery",
-        f"{action} {'✓' if success else '✗'}",
-        details if details else None,
-    )
-
-
-def log_overseer(action: str, success: bool) -> None:
-    """Convenience: log an overseer lifecycle event."""
-    log_event(
-        "infra",
-        f"overseer {action} {'✓' if success else '✗'}",
-    )
-
-
 def log_security(event: str, details: str = "") -> None:
     """Convenience: log a security event (auth failure, key rotation, etc.)."""
     log_event(
