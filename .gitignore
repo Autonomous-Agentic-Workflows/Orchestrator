@@ -14,3 +14,6 @@ build/
 
 # Operational data (may contain unencrypted secrets — never commit)
 recovery_data/ALL_TARGETS.txt
+
+# Temporary staging only; keep private material in approved storage outside Git.
+/.private-untracked/

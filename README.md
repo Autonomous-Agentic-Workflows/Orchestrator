@@ -37,6 +37,10 @@ pytest tests/ -q
 
 31 tests covering config, all 3 runners, and the unified orchestrator.
 
+## Private material boundary
+
+Keep secrets, personal recovery records, and cryptocurrency custody material outside this checkout. See [handling private material](docs/private-material-boundary.md) before staging files or preparing a release.
+
 ## License
 
 MIT
