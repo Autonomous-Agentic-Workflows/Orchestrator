@@ -124,7 +124,6 @@ def _default_development_bases() -> list[Path]:
         home / "OneDrive" / "ConsolidatedDevelopment",
         home / "Documents" / "JayLang085MR4" / "OneDrive" / "ConsolidatedDevelopment",
         home / "StudioProjects",
-        repo_root(),
     ]
 
 
@@ -132,7 +131,9 @@ def development_bases() -> list[Path]:
     """Return the ordered list of roots searched for sibling repositories.
 
     The ``ORCHESTRATOR_DEVELOPMENT_BASE`` override, when set, replaces the
-    built-in defaults entirely.
+    built-in defaults entirely. Only actual development roots are returned.
+    The repository root is the EDIT confinement fallback, not a development
+    base, so it cannot be visited twice during discovery.
     """
     override = _env_path("ORCHESTRATOR_DEVELOPMENT_BASE")
     if override is not None:

@@ -30,7 +30,7 @@ import threading
 import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
@@ -95,6 +95,10 @@ class A2AMessage:
     msg_type: str = "request"  # request, response, event, broadcast
     keywords: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    correlation_id: Optional[str] = None
+    task_type: Optional[str] = None
+    hop_count: int = 0
+    max_hops: int = 8
     timestamp: float = field(default_factory=time.time)
     id: str = ""
 
@@ -102,12 +106,19 @@ class A2AMessage:
         if not self.id:
             self.id = f"a2a-{int(self.timestamp * 1000)}-{self.sender}"
 
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the complete transport envelope."""
+        return asdict(self)
+
 
 class A2ARouter:
     """In-process A2A message router with keyword-based dispatch."""
 
     def __init__(self) -> None:
         self._agents: dict[str, Agent] = {}
+        self._handlers: dict[str, Callable[..., dict[str, Any]]] = {}
+        self._processed: dict[str, dict[str, Any]] = {}
+        self._inflight: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
         self._lock = threading.RLock()
         self._message_log: list[dict] = []
         self._port = int(os.environ.get("VERTEX_PORT", "8000"))
@@ -122,6 +133,100 @@ class A2ARouter:
             self._agents[agent.id] = agent
         logger.info("A2A agent registered: %s (%s)", agent.id, agent.agent_type)
         return {"status": "registered", "agent_id": agent.id}
+
+    def register_handler(
+        self, agent_id: str, handler: Callable[..., dict[str, Any]]
+    ) -> None:
+        """Attach executable in-process behavior to a registered agent."""
+        with self._lock:
+            self._handlers[agent_id] = handler
+
+    def unregister_handler(self, agent_id: str) -> None:
+        """Detach an agent brain while retaining its registry entry."""
+        with self._lock:
+            self._handlers.pop(agent_id, None)
+            self._processed = {
+                key: value for key, value in self._processed.items()
+                if value.get("agent_id") != agent_id
+            }
+
+    def receive_inbox(self, message: A2AMessage) -> dict[str, Any]:
+        """Accept an external request and execute it through the local brain.
+
+        Message IDs are idempotency keys within this router process. Response
+        envelopes are terminal and are never re-executed by the receiving brain.
+        """
+        if message.msg_type == "response":
+            return {"success": True, "status": "accepted_response", "message_id": message.id}
+        if message.hop_count >= message.max_hops:
+            return {
+                "success": False,
+                "status": "failed",
+                "error": f"A2A hop limit exceeded ({message.max_hops})",
+                "message_id": message.id,
+            }
+
+        with self._lock:
+            cached = self._processed.get(message.id)
+            if cached is not None:
+                return {**cached, "duplicate": True}
+            inflight = self._inflight.get(message.id)
+            if inflight is None:
+                event = threading.Event()
+                inflight = (event, {})
+                self._inflight[message.id] = inflight
+                owner = True
+            else:
+                owner = False
+
+        if not owner:
+            inflight[0].wait(timeout=120)
+            with self._lock:
+                cached = self._processed.get(message.id)
+                if cached is not None:
+                    return {**cached, "duplicate": True}
+                self._inflight.pop(message.id, None)
+            return {
+                "success": False,
+                "status": "failed",
+                "error": "Concurrent A2A request did not complete",
+                "message_id": message.id,
+            }
+
+        try:
+            result = self.route_message(message)
+            inbox_result = {
+                "success": result.get("success", False),
+                "message_id": message.id,
+                "correlation_id": message.correlation_id or message.id,
+                "agent_id": message.recipient,
+                **result,
+            }
+            with self._lock:
+                self._processed[message.id] = inbox_result
+                if len(self._processed) > self._max_log:
+                    oldest = next(iter(self._processed))
+                    del self._processed[oldest]
+            return inbox_result
+        finally:
+            with self._lock:
+                self._inflight.pop(message.id, None)
+            inflight[0].set()
+
+    def send_from(
+        self,
+        sender: str,
+        recipient: str,
+        content: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Send a request from a bound brain through the same A2A transport."""
+        return self.route_message(A2AMessage(
+            sender=sender,
+            recipient=recipient,
+            content=content,
+            **kwargs,
+        ))
 
     def unregister_agent(self, agent_id: str) -> dict[str, Any]:
         """Remove an agent from the registry."""
@@ -155,7 +260,7 @@ class A2ARouter:
         """
         with self._lock:
             # Log the message
-            entry = asdict(message)
+            entry = message.to_dict()
             self._message_log.append(entry)
             if len(self._message_log) > self._max_log:
                 self._message_log = self._message_log[-self._max_log :]
@@ -200,7 +305,9 @@ class A2ARouter:
             else:
                 result = self._deliver(target, message)
                 response = {
+                    "success": result.get("success", result.get("status") == "delivered"),
                     "message_id": message.id,
+                    "correlation_id": message.correlation_id or message.id,
                     "type": "direct",
                     "delivered_to": 1,
                     "agent_id": target.id,
@@ -466,20 +573,42 @@ class A2ARouter:
         treat it as in-process to avoid a self-referential HTTP deadlock.
         """
         self_endpoint = f"http://localhost:{self._port}"
+        with self._lock:
+            handler = self._handlers.get(agent.id)
+        if handler is not None:
+            try:
+                return handler(message, transport=self)
+            except Exception as exc:
+                logger.exception("A2A handler failed for %s", agent.id)
+                return {"status": "failed", "success": False, "error": str(exc)}
         if agent.endpoint and agent.endpoint.rstrip("/") != self_endpoint:
             try:
-                payload = json.dumps(asdict(message)).encode("utf-8")
+                endpoint = agent.endpoint.rstrip("/")
+                is_a2a_inbox = endpoint.endswith("/a2a/inbox")
+                payload = json.dumps(message.to_dict()).encode("utf-8")
+                headers = {"Content-Type": "application/json"}
+                api_key = os.environ.get("ORCHESTRATOR_A2A_API_KEY", "")
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
                 req = Request(
-                    agent.endpoint,
+                    endpoint,
                     data=payload,
-                    headers={"Content-Type": "application/json"},
+                    headers=headers,
                 )
                 with urlopen(req, timeout=30) as resp:
                     body = resp.read().decode()
                     try:
-                        return {"status": "delivered", "response": json.loads(body)}
+                        response = json.loads(body)
                     except json.JSONDecodeError:
                         return {"status": "delivered", "response": body}
+                    if is_a2a_inbox and isinstance(response, dict):
+                        return {
+                            **response,
+                            "status": "delivered" if response.get("success") else "failed",
+                            "success": response.get("success", False),
+                            "response": response.get("result", {}).get("response", response),
+                        }
+                    return {"status": "delivered", "response": response}
             except (URLError, HTTPError, TimeoutError, OSError) as exc:
                 return {"status": "failed", "error": str(exc)}
         else:

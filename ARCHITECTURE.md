@@ -86,3 +86,12 @@ All three providers confirmed live with Vertex AI:
 - CrewAI: returns structured analysis
 - AutoGen: returns conversation responses via litellm
 - Aider: edits files locally through Vertex AI
+
+### A2A brain requests
+
+`POST /a2a/inbox` connects external orchestrators to the local Vertex brain.
+`agent_brain.py` supplies the framework-neutral brain contract, correlated
+response adapter, and peer-send context. `vertex_brain.py` routes requests to
+the existing CrewAI, AutoGen, and Aider execution paths. The inbox is
+synchronous and uses API-key authentication. See `docs/A2A-BRAIN.md` for the
+message schema and peer registration.

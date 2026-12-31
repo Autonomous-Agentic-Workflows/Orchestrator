@@ -97,6 +97,18 @@ class TestAllowedBase:
         assert blank_resolved.is_dir()
 
 
+class TestDevelopmentBases:
+    """Development discovery must not duplicate the repository root."""
+
+    def test_repo_root_is_only_an_allowed_base_fallback(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(paths, "user_home", lambda: tmp_path)
+        monkeypatch.delenv("ORCHESTRATOR_DEVELOPMENT_BASE", raising=False)
+        monkeypatch.delenv("ORCHESTRATOR_ALLOWED_BASE", raising=False)
+
+        assert paths.repo_root() not in paths.development_bases()
+        assert paths.allowed_base() == paths.repo_root()
+
+
 class TestRecoveryRepo:
     """Recovery repository lookup honors explicit overrides."""
 

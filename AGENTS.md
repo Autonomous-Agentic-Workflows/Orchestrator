@@ -19,13 +19,14 @@ and `google-genai` (all declared in `pyproject.toml`; dev extras add `pytest`).
 
 ## Project structure
 
-- **Source**: `src/vertex_orchestrator/` — 13 Python modules:
+- **Source**: `src/vertex_orchestrator/` — 16 Python modules:
   - Core engine: `orchestrator.py`, `config.py`, `paths.py`
   - Runners: `crewai_runner.py`, `autogen_runner.py`, `aider_runner.py`, `ollama_runner.py`, `cline_runner.py`
   - Services: `server.py` (stdlib HTTP, ~40 routes), `mcp_server.py`, `a2a_router.py`, `event_log.py`
+  - A2A brains: `agent_brain.py`, `vertex_brain.py` (authenticated synchronous `/a2a/inbox`)
   - Managers: `agents_cli_manager.py`
   - UI: `static/index.html`
-- **Tests**: `tests/` — 17 test files (199 passing, 1 skipped);
+- **Tests**: `tests/` — 18 test files (212 passing, 1 skipped);
   `tests/test_sse_stream.py` is skipped because the `agent_bus` module is a
   phantom — see PHANTOM-MODULES.md
 - **Config**: `pyproject.toml` sets `pythonpath = ["src"]` and `testpaths = ["tests"]`
@@ -40,6 +41,7 @@ and `google-genai` (all declared in `pyproject.toml`; dev extras add `pytest`).
 | `GOOGLE_CLOUD_PROJECT` | Yes (for server) | `not-set` | GCP project ID for Vertex AI |
 | `VERTEXAI_LOCATION` | No | `us-central1` | Vertex AI region |
 | `ORCHESTRATOR_API_KEY` | No | *empty* | If set, auth required on POST endpoints (`Authorization: Bearer <key>`) |
+| `ORCHESTRATOR_A2A_API_KEY` | No | *empty* | Bearer token sent to a peer `/a2a/inbox` endpoint |
 | `OPENROUTER_API_KEY` | No | *empty* | Enables the OpenRouter tier (`config.py` reads it) |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | No | *empty* | Enables the `/ai/generate` Gemini Live path in `server.py` |
 | `ORCHESTRATOR_FALLBACK` | No | `true` | Enables automatic Ollama fallback when Vertex AI fails |
@@ -116,7 +118,7 @@ payload instead of crashing. See PHANTOM-MODULES.md.
 
 - Health/config: `/health`, `/providers`, `/fallback/status`
 - Execution: `/execute`, `/batch`, `/cline/execute`, `/ai/generate`
-- A2A: `/a2a/route`, `/a2a/send`, `/a2a/broadcast`, `/a2a/agents`, `/a2a/messages`, `/a2a/tree`, …
+- A2A: `/a2a/inbox`, `/a2a/route`, `/a2a/send`, `/a2a/broadcast`, `/a2a/agents`, `/a2a/messages`, `/a2a/tree`, …
 - Waterfall/DCC: `/waterfall/*`, `/dcc/*` (phantom-backed — see PHANTOM-MODULES.md)
 - Loops: `/loops/*` (phantom `autonomous_loops`)
 - Agents CLI: `/agents-cli/*` (wraps google-agents-cli)

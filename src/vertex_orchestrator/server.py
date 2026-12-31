@@ -21,6 +21,7 @@ Endpoints:
   GET  /a2a/messages    — recent A2A message log
   POST /a2a/route       — route a message by keyword(s)
   POST /a2a/send        — send a message to a specific agent
+  POST /a2a/inbox       — execute an external request through the local brain
   POST /a2a/broadcast   — broadcast to all matching agents
   POST /a2a/register    — register a new A2A agent
   POST /a2a/unregister  — unregister an A2A agent
@@ -667,6 +668,72 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
             _fire_webhooks("a2a.route", result)
             return
 
+        if path == "/a2a/inbox":
+            if not self._check_auth():
+                self._send_json(401, {"success": False, "error": "Unauthorized"})
+                return
+            from vertex_orchestrator.a2a_router import get_router, A2AMessage
+            from vertex_orchestrator.vertex_brain import get_vertex_brain
+
+            sender = body.get("sender", "")
+            content = body.get("content", "")
+            if not sender or not content:
+                self._send_json(400, {
+                    "success": False,
+                    "error": "sender and content are required",
+                })
+                return
+            recipient = body.get("recipient", "vertex-orchestrator")
+            if recipient != "vertex-orchestrator":
+                self._send_json(404, {
+                    "success": False,
+                    "error": f"agent not found: {recipient}",
+                })
+                return
+            try:
+                hop_count = int(body.get("hop_count", 0))
+                max_hops = int(body.get("max_hops", 8))
+                if hop_count < 0 or max_hops < 1:
+                    raise ValueError
+            except (TypeError, ValueError):
+                self._send_json(400, {
+                    "success": False,
+                    "error": "hop_count must be non-negative and max_hops must be positive",
+                })
+                return
+
+            message = A2AMessage(
+                sender=sender,
+                recipient=recipient,
+                content=content,
+                msg_type=body.get("msg_type", "request"),
+                keywords=body.get("keywords", []),
+                metadata=body.get("metadata", {}),
+                correlation_id=body.get("correlation_id"),
+                task_type=body.get("task_type"),
+                hop_count=hop_count,
+                max_hops=max_hops,
+                timestamp=body.get("timestamp", time.time()),
+                id=body.get("id", body.get("message_id", "")),
+            )
+            try:
+                brain = get_vertex_brain()
+                get_router().register_handler(recipient, brain.receive)
+                result = get_router().receive_inbox(message)
+            except Exception as exc:
+                self._send_json(503, {
+                    "success": False,
+                    "error": f"A2A brain is unavailable: {exc}",
+                    "message_id": message.id,
+                })
+                return
+            status = 200 if result.get("success") else 502
+            if result.get("status") == "accepted_response":
+                status = 202
+            self._send_json(status, result)
+            _fire_webhooks("a2a.inbox", result)
+            return
+
         if path == "/a2a/send":
             if not self._check_auth():
                 self._send_json(401, {"success": False, "error": "Unauthorized"})
@@ -680,9 +747,13 @@ class OrchestratorHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"success": False, "error": "content and recipient are required"})
                 return
             msg = A2AMessage(sender=sender, recipient=recipient, content=content,
-                             msg_type="request", keywords=body.get("keywords", []))
+                             msg_type="request", keywords=body.get("keywords", []),
+                             metadata=body.get("metadata", {}),
+                             correlation_id=body.get("correlation_id"),
+                             task_type=body.get("task_type"),
+                             id=body.get("message_id", ""))
             result = router.route_message(msg)
-            self._send_json(200, {"success": True, **result})
+            self._send_json(200, result)
             _fire_webhooks("a2a.send", result)
             return
 

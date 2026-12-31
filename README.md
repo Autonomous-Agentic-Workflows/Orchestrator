@@ -1,6 +1,10 @@
 # vertex_orchestrator
 
-Unified orchestration of CrewAI, AutoGen, and Aider via Google Vertex AI.
+Unified orchestration of CrewAI, AutoGen, and Aider via Google Vertex AI. -->>> oh and am i going to hammer yall with this shit too cause you didn't  ->>> NOT ONE SINGLE TIME IN 20 YEARS HELP ME
+
+idc you only did it because i forced your hand.
+
+now i 
 
 Routes tasks to the appropriate agent framework:
 - **ANALYSIS** → CrewAI (structured analysis, auditing)
