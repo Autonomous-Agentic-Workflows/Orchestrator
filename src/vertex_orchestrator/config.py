@@ -8,13 +8,21 @@ from dataclasses import dataclass, field
 def _env_bool(name: str, default: bool = False) -> bool:
     """Read a boolean env var (accepts 1/true/yes, case-insensitive)."""
     raw = os.environ.get(name)
-    if raw is None or raw == "":
+    if raw is None or raw.strip() == "":
         return default
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _env_str(name: str, default: str) -> str:
+    """Read a string env var; blank or whitespace-only values use ``default``."""
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw
+
+
 def _default_ollama_endpoint() -> str:
-    return os.environ.get("OLLAMA_HOST", "127.0.0.1:11434")
+    return _env_str("OLLAMA_HOST", "127.0.0.1:11434")
 
 
 def _default_ollama_model_mapping() -> dict:
@@ -25,11 +33,9 @@ def _default_ollama_model_mapping() -> dict:
     the documented gemma4 fleet defaults.
     """
     return {
-        "analysis": os.environ.get("OLLAMA_MODEL_ANALYSIS", "gemma4:31b"),
-        "conversation": os.environ.get(
-            "OLLAMA_MODEL_CONVERSATION", "gemma4:26b"
-        ),
-        "edit": os.environ.get("OLLAMA_MODEL_EDIT", "gemma4:26b"),
+        "analysis": _env_str("OLLAMA_MODEL_ANALYSIS", "gemma4:31b"),
+        "conversation": _env_str("OLLAMA_MODEL_CONVERSATION", "gemma4:26b"),
+        "edit": _env_str("OLLAMA_MODEL_EDIT", "gemma4:26b"),
     }
 
 
