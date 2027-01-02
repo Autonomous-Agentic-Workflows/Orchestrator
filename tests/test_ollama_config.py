@@ -192,3 +192,43 @@ class TestOllamaConfigEnvOverrides:
         monkeypatch.setenv("OLLAMA_MODEL_ANALYSIS", "gemma4-agentic")
         cfg = OllamaConfig(model_mapping={"analysis": "gemma4:31b"})
         assert cfg.model_mapping["analysis"] == "gemma4:31b"
+
+
+class TestOllamaConfigBlankEnvTreatedAsUnset:
+    """Blank or whitespace-only OLLAMA_* values should fall back to defaults."""
+
+    @pytest.mark.parametrize("value", ("", "   ", "\t"))
+    def test_blank_ollama_host_uses_default_endpoint(self, monkeypatch, value):
+        monkeypatch.setenv("OLLAMA_HOST", value)
+        cfg = OllamaConfig()
+        assert cfg.endpoint == "127.0.0.1:11434"
+
+    @pytest.mark.parametrize(
+        "env_name,default",
+        (
+            ("OLLAMA_MODEL_ANALYSIS", "gemma4:31b"),
+            ("OLLAMA_MODEL_CONVERSATION", "gemma4:26b"),
+            ("OLLAMA_MODEL_EDIT", "gemma4:26b"),
+        ),
+    )
+    @pytest.mark.parametrize("value", ("", "   ", "\t"))
+    def test_blank_model_env_uses_slot_default(
+        self, monkeypatch, env_name, default, value
+    ):
+        monkeypatch.setenv(env_name, value)
+        cfg = OllamaConfig()
+        assert cfg.model_mapping[env_name.removeprefix("OLLAMA_MODEL_").lower()] == default
+
+    @pytest.mark.parametrize("value", ("", "   ", "\t"))
+    def test_blank_ollama_think_defaults_false(self, monkeypatch, value):
+        monkeypatch.setenv("OLLAMA_THINK", value)
+        assert OllamaConfig().think is False
+
+    def test_non_blank_env_values_still_apply(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_HOST", "10.0.0.5:11434")
+        monkeypatch.setenv("OLLAMA_MODEL_ANALYSIS", "custom-analysis")
+        monkeypatch.setenv("OLLAMA_THINK", "true")
+        cfg = OllamaConfig()
+        assert cfg.endpoint == "10.0.0.5:11434"
+        assert cfg.model_mapping["analysis"] == "custom-analysis"
+        assert cfg.think is True
