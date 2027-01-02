@@ -1,5 +1,8 @@
 name: App Pipeline
 
+# Public repos cannot call reusable workflows in private Autonomous-Agentic-Workflows/central-actions.
+# This caller delegates to in-repo central-ci-local.yml (same pattern as Agent-Brain / POC-Engine).
+
 on:
   push:
     branches: [main, master]
@@ -7,16 +10,17 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+concurrency:
+  group: app-pipeline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   security-events: write
-  id-token: write
-  actions: read
 
 jobs:
   call-central-devops:
-    uses: Autonomous-Agentic-Workflows/central-actions/.github/workflows/central-ci.yml@v1.0.1
+    uses: ./.github/workflows/central-ci-local.yml
     with:
       environment: production
-      language: javascript
-    secrets: inherit
+      language: python
